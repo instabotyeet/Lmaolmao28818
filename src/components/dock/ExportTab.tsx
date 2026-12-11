@@ -1,6 +1,20 @@
-import React, { useRef, useState } from 'react';
-import { Download, FileArchive, Image as ImageIcon, Save, ShieldCheck, Upload, Video } from 'lucide-react';
-import { VideoExportQuality } from '../../types';
+import React, { useCallback, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileArchive,
+  Image as ImageIcon,
+  RotateCcw,
+  Save,
+  Settings2,
+  ShieldCheck,
+  Upload,
+  Video,
+} from 'lucide-react';
+import { VideoExportQuality, ZipArchivePrefix, ZipExportConfig } from '../../types';
+import { DEFAULT_ZIP_EXPORT_CONFIG } from '../../mmd/SettingsVault';
+import { SliderRow } from './SliderRow';
 
 export interface ExportTabProps {
   exportQuality: VideoExportQuality;
@@ -8,6 +22,9 @@ export interface ExportTabProps {
   recordingSeconds: number;
   transparentSnapshot: boolean;
   exportStatus: string;
+  zipExportConfig: ZipExportConfig;
+  onZipExportConfigChange: (next: ZipExportConfig) => void;
+  onResetZipExportConfig: () => void;
   onExportQualityChange: (q: VideoExportQuality) => void;
   onToggleRecording: () => void;
   onToggleTransparentSnapshot: () => void;
@@ -31,6 +48,13 @@ const VIDEO_PRESETS: { id: VideoExportQuality; label: string }[] = [
   { id: 'lite_30', label: 'Lite 30' },
 ];
 
+const ARCHIVE_PREFIXES: { id: ZipArchivePrefix; label: string }[] = [
+  { id: 'mmd-studio', label: 'mmd-studio' },
+  { id: 'mmd-mobile', label: 'mmd-mobile' },
+  { id: 'mmd-release', label: 'mmd-release' },
+  { id: 'mmd-backup', label: 'mmd-backup' },
+];
+
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -45,6 +69,9 @@ export const ExportTab: React.FC<ExportTabProps> = React.memo((props) => {
     recordingSeconds,
     transparentSnapshot,
     exportStatus,
+    zipExportConfig,
+    onZipExportConfigChange,
+    onResetZipExportConfig,
     onExportQualityChange,
     onToggleRecording,
     onToggleTransparentSnapshot,
@@ -60,6 +87,22 @@ export const ExportTab: React.FC<ExportTabProps> = React.memo((props) => {
 
   const settingsInputRef = useRef<HTMLInputElement>(null);
   const [settingsNotice, setSettingsNotice] = useState<{ text: string; ok: boolean } | null>(null);
+  const [zipOptionsOpen, setZipOptionsOpen] = useState(false);
+
+  const zipRef = useRef(zipExportConfig);
+  zipRef.current = zipExportConfig;
+
+  const updateZipField = useCallback(
+    <K extends keyof ZipExportConfig>(key: K, val: ZipExportConfig[K]) => {
+      onZipExportConfigChange({ ...zipRef.current, [key]: val });
+    },
+    [onZipExportConfigChange]
+  );
+
+  const onCompressionChange = useCallback(
+    (v: number) => updateZipField('compressionLevel', Math.round(v)),
+    [updateZipField]
+  );
 
   return (
     <div className="flex flex-col gap-2">
@@ -199,22 +242,33 @@ export const ExportTab: React.FC<ExportTabProps> = React.memo((props) => {
         )}
       </div>
 
-      {/* App & Source Bundles */}
+      {/* App & Source Bundles + 12 Extractor Options */}
       <div className="bg-[#090b0f]/80 p-2 rounded-lg border border-white/25 space-y-1.5">
-        <div className="metallic-title-plate text-[10.5px] font-semibold neon-cyan">
-          <FileArchive className="w-3.5 h-3.5" />
-          <span>APK Bundle &amp; Source Code</span>
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="metallic-title-plate text-[10.5px] font-semibold neon-cyan">
+            <FileArchive className="w-3.5 h-3.5" />
+            <span>APK Bundle &amp; Source Code</span>
+          </div>
+          <button
+            onClick={() => setZipOptionsOpen((o) => !o)}
+            className="min-h-[24px] px-2 rounded bg-[#0d1016] border border-white/35 hover:border-white text-[9.5px] font-semibold neon-cyan flex items-center gap-1 whitespace-nowrap"
+          >
+            <Settings2 className="w-3 h-3" />
+            <span>Options (12)</span>
+            {zipOptionsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
         </div>
+
         <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={onDownloadAPKBundle}
-            className="min-h-[28px] rounded-lg bg-[#0d1016] border border-white/50 hover:border-white neon-cyan text-[10px] font-semibold px-2 transition-colors"
+            className="min-h-[28px] rounded-lg bg-[#0d1016] border border-white/50 hover:border-white neon-cyan text-[10px] font-semibold px-2 transition-colors whitespace-nowrap"
           >
             FreeWebToAPK .ZIP
           </button>
           <button
             onClick={onDownloadSourceZip}
-            className="min-h-[28px] rounded-lg bg-[#0d1016] border border-white/50 hover:border-white neon-cyan text-[10px] font-semibold px-2 transition-colors"
+            className="min-h-[28px] rounded-lg bg-[#0d1016] border border-white/50 hover:border-white neon-cyan text-[10px] font-semibold px-2 transition-colors whitespace-nowrap"
           >
             Full Source .ZIP
           </button>
@@ -235,6 +289,177 @@ export const ExportTab: React.FC<ExportTabProps> = React.memo((props) => {
             <span>Stages Pack .ZIP</span>
           </button>
         </div>
+
+        {/* 12 Adjustable Source Code & ZIP Extractor Properties */}
+        {zipOptionsOpen && (
+          <div className="pt-1.5 mt-1 border-t border-white/20 space-y-2">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[9.5px] font-bold neon-ui uppercase tracking-wide">
+                ZIP Extractor Settings (12)
+              </span>
+              <button
+                onClick={onResetZipExportConfig}
+                className="min-h-[22px] px-2 rounded bg-[#0d1016] border border-white/35 text-[9px] font-semibold neon-cyan flex items-center gap-1 hover:border-white"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            <SliderRow
+              label="ZIP Compression Level"
+              value={zipExportConfig.compressionLevel}
+              defaultValue={DEFAULT_ZIP_EXPORT_CONFIG.compressionLevel}
+              min={0}
+              max={9}
+              step={1}
+              onChange={onCompressionChange}
+            />
+
+            <div className="space-y-1">
+              <div className="text-[9.5px] font-semibold neon-ui opacity-85">Archive Filename Prefix</div>
+              <div className="grid grid-cols-2 gap-1">
+                {ARCHIVE_PREFIXES.map((p) => {
+                  const active = zipExportConfig.customArchivePrefix === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => updateZipField('customArchivePrefix', p.id)}
+                      className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-mono-tabular whitespace-nowrap ${
+                        active
+                          ? 'border-white bg-zinc-800/95 neon-cyan'
+                          : 'border-white/20 bg-[#0d1016] neon-ui opacity-80'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={() =>
+                  updateZipField(
+                    'platformMode',
+                    zipExportConfig.platformMode === 'UNIX' ? 'DOS' : 'UNIX'
+                  )
+                }
+                className="min-h-[24px] px-1.5 rounded border border-white/40 bg-[#0d1016] text-[9.5px] font-semibold neon-cyan whitespace-nowrap"
+              >
+                Platform: {zipExportConfig.platformMode}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField('timestampFilenames', !zipExportConfig.timestampFilenames)
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.timestampFilenames
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                Timestamp: {zipExportConfig.timestampFilenames ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField('preferLiveServerSource', !zipExportConfig.preferLiveServerSource)
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.preferLiveServerSource
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                Live Dev Src: {zipExportConfig.preferLiveServerSource ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField(
+                    'autoExportCurrentSettings',
+                    !zipExportConfig.autoExportCurrentSettings
+                  )
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.autoExportCurrentSettings
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                Settings JSON: {zipExportConfig.autoExportCurrentSettings ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField('includeCompiledApkRoot', !zipExportConfig.includeCompiledApkRoot)
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.includeCompiledApkRoot
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                APK Root: {zipExportConfig.includeCompiledApkRoot ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField('includeSourceFolder', !zipExportConfig.includeSourceFolder)
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.includeSourceFolder
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                source/ Dir: {zipExportConfig.includeSourceFolder ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() => updateZipField('includeAssets', !zipExportConfig.includeAssets)}
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.includeAssets
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                Assets: {zipExportConfig.includeAssets ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() => updateZipField('includeDocs', !zipExportConfig.includeDocs)}
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.includeDocs
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                Docs/MD: {zipExportConfig.includeDocs ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField('includeServerFiles', !zipExportConfig.includeServerFiles)
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.includeServerFiles
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                Server/Cfg: {zipExportConfig.includeServerFiles ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  updateZipField('includeStageShaders', !zipExportConfig.includeStageShaders)
+                }
+                className={`min-h-[24px] px-1.5 rounded border text-[9.5px] font-semibold whitespace-nowrap ${
+                  zipExportConfig.includeStageShaders
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-70'
+                }`}
+              >
+                PostFX/Shd: {zipExportConfig.includeStageShaders ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {exportStatus && (

@@ -18,6 +18,7 @@ import {
   PMXUVMorphOffset,
 } from '../types';
 import {
+  configureCharacterMaterialMeta,
   createMMDShaderMaterial,
   createStageShaderMaterial,
   createStageShaderUniforms,
@@ -25,6 +26,7 @@ import {
   JiggleShaderUniforms,
   StageShaderUniforms,
 } from './ShaderLibrary';
+import { classifyMaterialRole, MaterialRole } from './AdvancedRenderConfig';
 import { classifyPartCategory, translateMMDName } from './AutoTranslator';
 
 export interface ParsePMXOptions {
@@ -236,17 +238,33 @@ class BinaryReader {
 }
 
 function normalizeTexKey(path: string): string {
-  return path.replace(/\\/g, '/').split('/').pop()?.toLowerCase().trim() || '';
+  return path.replace(/\\+/g, '/').normalize('NFKC').split('/').pop()?.toLowerCase().trim() || '';
 }
 
 function findTexture(texPath: string, textureMap: Map<string, THREE.Texture>): THREE.Texture | null {
   if (!texPath) return null;
-  const full = texPath.replace(/\\/g, '/').toLowerCase().trim();
+  const full = texPath
+    .replace(/\\+/g, '/')
+    .replace(/^(?:\.\.?\/)+/, '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .trim();
+  if (!full) return null;
   if (textureMap.has(full)) return textureMap.get(full)!;
-  const base = normalizeTexKey(texPath);
-  if (textureMap.has(base)) return textureMap.get(base)!;
+  const base = normalizeTexKey(full);
+  if (base && textureMap.has(base)) return textureMap.get(base)!;
   for (const [k, v] of textureMap.entries()) {
-    if (k.endsWith('/' + base) || k === base) return v;
+    const kn = k.replace(/\\+/g, '/').normalize('NFKC').toLowerCase();
+    if (kn === base || kn.endsWith('/' + base) || kn.endsWith(full)) return v;
+  }
+  const stem = base.replace(/\.[^.]+$/, '');
+  if (stem) {
+    for (const [k, v] of textureMap.entries()) {
+      const kn = k.replace(/\\+/g, '/').normalize('NFKC').toLowerCase();
+      const kBase = kn.split('/').pop() || '';
+      const kStem = kBase.replace(/\.[^.]+$/, '');
+      if (kStem === stem) return v;
+    }
   }
   return null;
 }
@@ -545,7 +563,10 @@ function parsePMX(
           uniforms
         );
 
+    let matRole: MaterialRole = 'accessory';
     if (!isStage) {
+      matRole = classifyMaterialRole(rawMatName, englishMatName, meta);
+      configureCharacterMaterialMeta(mat, matRole, meta, sphereMap);
       if (category === 'clothing') {
         mat.userData.isCloth = true;
         mat.polygonOffset = true;
@@ -563,6 +584,7 @@ function parsePMX(
       rawName: rawMatName,
       name: englishMatName,
       category: isStage ? 'accessory' : category,
+      materialRole: matRole,
       visible: true,
     });
 
@@ -1397,7 +1419,10 @@ function parsePMD(
           0.08,
           uniforms
         );
+    let pmdMatRole: MaterialRole = 'accessory';
     if (!isStage) {
+      pmdMatRole = classifyMaterialRole(rawMatName, englishMatName, meta);
+      configureCharacterMaterialMeta(mat, pmdMatRole, meta, sphereMap);
       if (category === 'clothing') {
         mat.userData.isCloth = true;
         mat.polygonOffset = true;
@@ -1415,6 +1440,7 @@ function parsePMD(
       rawName: rawMatName,
       name: englishMatName,
       category: isStage ? 'accessory' : category,
+      materialRole: pmdMatRole,
       visible: true,
     });
 
@@ -2050,11 +2076,35 @@ export function createStudioMMDCharacter(
     createMMDShaderMaterial(trimCol, null, false, 1, 0, THREE.FrontSide, 0.25, 0.4, uniforms),
   ];
 
+  const builtinRoles: MaterialRole[] = ['skin', 'cloth', 'cloth', 'hair', 'face', 'metal'];
+  const builtinNames = ['Body Skin', 'Shirt', 'Skirt', 'Hair', 'Face', 'Boots'];
+  const builtinMetas: PMXMaterialMeta[] = mats.map((m, i) => {
+    const std = m as THREE.MeshStandardMaterial;
+    const c = std.color;
+    return {
+      index: i,
+      name: builtinNames[i] ?? `Part ${i}`,
+      diffuse: [c.r, c.g, c.b, 1],
+      specular: [0.35, 0.35, 0.35],
+      specularPower: i === 5 ? 45 : i === 3 ? 28 : 16,
+      ambient: [c.r * 0.45, c.g * 0.45, c.b * 0.45],
+      edgeColor: [0.12, 0.08, 0.14, 1],
+      edgeSize: i === 4 ? 0.6 : 0.9,
+      sphereMode: 0,
+      hasTexture: Boolean(std.map),
+      hasSphereMap: false,
+      isAutoLuminous: false,
+      hasNeonHint: false,
+      emissive: [0, 0, 0],
+    };
+  });
+
   const originalMaterials = new Map<THREE.Material, any>();
   mats.forEach((mat, matIdx) => {
     const std = mat as THREE.MeshStandardMaterial;
     std.userData.hasMorphTargets = false;
     std.userData.inTorsoZone = matIdx === 0 || matIdx === 1 || matIdx === 2;
+    configureCharacterMaterialMeta(std, builtinRoles[matIdx] ?? 'cloth', builtinMetas[matIdx], null);
     originalMaterials.set(mat, {
       color: std.color.clone(),
       map: std.map,
@@ -2210,12 +2260,12 @@ export function createStudioMMDCharacter(
   root.add(mesh);
 
   const modelParts: ModelPartInfo[] = [
-    { id: 'part_1', materialIndex: 1, meshIndex: 0, rawName: 'シャツ', name: 'Shirt', category: 'clothing', visible: true },
-    { id: 'part_2', materialIndex: 2, meshIndex: 0, rawName: 'スカート', name: 'Skirt', category: 'clothing', visible: true },
-    { id: 'part_3', materialIndex: 3, meshIndex: 0, rawName: '髪', name: 'Hair', category: 'hair', visible: true },
-    { id: 'part_5', materialIndex: 5, meshIndex: 0, rawName: 'ブーツ', name: 'Boots', category: 'clothing', visible: true },
-    { id: 'part_0', materialIndex: 0, meshIndex: 0, rawName: '肌', name: 'Body Skin', category: 'body', visible: true },
-    { id: 'part_4', materialIndex: 4, meshIndex: 0, rawName: '顔', name: 'Face', category: 'face', visible: true },
+    { id: 'part_1', materialIndex: 1, meshIndex: 0, rawName: 'シャツ', name: 'Shirt', category: 'clothing', materialRole: 'cloth', visible: true },
+    { id: 'part_2', materialIndex: 2, meshIndex: 0, rawName: 'スカート', name: 'Skirt', category: 'clothing', materialRole: 'cloth', visible: true },
+    { id: 'part_3', materialIndex: 3, meshIndex: 0, rawName: '髪', name: 'Hair', category: 'hair', materialRole: 'hair', visible: true },
+    { id: 'part_5', materialIndex: 5, meshIndex: 0, rawName: 'ブーツ', name: 'Boots', category: 'clothing', materialRole: 'metal', visible: true },
+    { id: 'part_0', materialIndex: 0, meshIndex: 0, rawName: '肌', name: 'Body Skin', category: 'body', materialRole: 'skin', visible: true },
+    { id: 'part_4', materialIndex: 4, meshIndex: 0, rawName: '顔', name: 'Face', category: 'face', materialRole: 'face', visible: true },
   ];
 
   return {
@@ -2227,6 +2277,7 @@ export function createStudioMMDCharacter(
     bones,
     boneNames: bones.map((b) => b.name),
     morphNames: [],
+    materialMetas: builtinMetas,
     parts: modelParts,
     iks,
     grants: [],

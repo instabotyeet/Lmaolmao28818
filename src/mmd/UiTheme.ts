@@ -1,4 +1,4 @@
-import { NeonAnimStyle, NeonPerformanceMode, UiHudSettings, UiThemePresetId } from '../types';
+import { NeonAnimStyle, NeonPerformanceMode, UiHudSettings, UiThemePresetId, WindowSnapMode } from '../types';
 
 /**
  * Default UI HUD and Neon Line settings with vibrant cyan/pink cyber styling
@@ -34,6 +34,30 @@ export const DEFAULT_UI_HUD_SETTINGS: UiHudSettings = {
   floatingPauseOpacity: 0.95,    // Touch-friendly visibility
   neonPerformanceMode: 'turbo_gpu', // Pure 60fps compositor on mobile
   showTopStats: true,
+  windowDraggable: true,
+  windowPosX: -1,
+  windowPosY: -1,
+  windowScale: 0.75,
+  windowWidthPx: 328,
+  windowMaxHeightPct: 78,
+  windowSnapMode: 'top_right',
+  windowEdgeSnap: true,
+  windowEdgeSnapMargin: 14,
+  windowDragOpacity: 0.72,
+  windowDragHeaderOnly: true,
+  windowCompactMode: false,
+  quickHudVisible: true,
+  quickFullscreenBtn: true,
+  quickBounceBtn: true,
+  quickCameraModeBtn: true,
+  quickResetCamBtn: true,
+  quickFullscreenHideUi: false,
+  quickFullscreenAutoZen: true,
+  quickHudSide: 'left',
+  quickHudIconScale: 1.0,
+  quickHudButtonGap: 10,
+  quickHudBottomOffset: 0,
+  quickHudOpacity: 0.96,
 };
 
 export interface UiThemePresetOption {
@@ -52,19 +76,22 @@ export const UI_THEME_PRESETS: readonly UiThemePresetOption[] = [
     label: 'Cyber Cyan',
     swatch: '#00f0ff',
     patch: {
-      ...DEFAULT_UI_HUD_SETTINGS,
       presetId: 'cyber_neon',
+      textColor: '#ffffff',
       accentColor: '#00f0ff',
       secondaryColor: '#ff007f',
       neonGlowColor: '#00e5ff',
       neonStrength: 1.85,
       neonLineSpread: 15,
       neonBorderWidth: 1.5,
+      borderOpacity: 0.95,
       neonAnimStyle: 'laser_orbit',
       neonPulseEnabled: true,
       neonPulseSpeed: 1.0,
+      neonPulseDepth: 0.65,
       panelBgOpacity: 0.78,
       panelBgColor: '#060a12',
+      panelRadius: 12,
     },
   },
   {
@@ -439,8 +466,17 @@ const VALID_ANIM_STYLES = new Set<NeonAnimStyle>([
   'solid_radiant',
 ]);
 
+const VALID_WINDOW_SNAPS = new Set<WindowSnapMode>([
+  'free',
+  'top_right',
+  'top_left',
+  'bottom_right',
+  'bottom_left',
+  'bottom_sheet',
+]);
+
 /**
- * Validates, clamps, and defaults all UI HUD and Neon settings.
+ * Validates, clamps, and defaults all UI HUD, Neon, and Moveable Window settings.
  */
 export function sanitizeUiHudSettings(
   raw: Partial<UiHudSettings> | undefined,
@@ -456,6 +492,8 @@ export function sanitizeUiHudSettings(
   const neonAnimStyle = VALID_ANIM_STYLES.has(rawStyle) ? rawStyle : fallback.neonAnimStyle;
 
   const rawPerf = raw.neonPerformanceMode === 'ultra_fx' ? 'ultra_fx' : 'turbo_gpu';
+  const rawSnap = typeof raw.windowSnapMode === 'string' ? (raw.windowSnapMode as WindowSnapMode) : undefined;
+  const windowSnapMode = rawSnap && VALID_WINDOW_SNAPS.has(rawSnap) ? rawSnap : (fallback.windowSnapMode ?? 'top_right');
 
   return {
     presetId,
@@ -487,6 +525,30 @@ export function sanitizeUiHudSettings(
     floatingPauseOpacity: clampNum(raw.floatingPauseOpacity, 0.25, 1.0, fallback.floatingPauseOpacity),
     neonPerformanceMode: rawPerf,
     showTopStats: typeof raw.showTopStats === 'boolean' ? raw.showTopStats : fallback.showTopStats,
+    windowDraggable: typeof raw.windowDraggable === 'boolean' ? raw.windowDraggable : (fallback.windowDraggable ?? true),
+    windowPosX: typeof raw.windowPosX === 'number' && Number.isFinite(raw.windowPosX) ? (raw.windowPosX < 0 ? -1 : clampNum(raw.windowPosX, 0, 4000, -1)) : (fallback.windowPosX ?? -1),
+    windowPosY: typeof raw.windowPosY === 'number' && Number.isFinite(raw.windowPosY) ? (raw.windowPosY < 0 ? -1 : clampNum(raw.windowPosY, 0, 4000, -1)) : (fallback.windowPosY ?? -1),
+    windowScale: clampNum(raw.windowScale, 0.50, 1.10, fallback.windowScale ?? 0.75),
+    windowWidthPx: Math.round(clampNum(raw.windowWidthPx, 250, 400, fallback.windowWidthPx ?? 328)),
+    windowMaxHeightPct: Math.round(clampNum(raw.windowMaxHeightPct, 28, 90, fallback.windowMaxHeightPct ?? 78)),
+    windowSnapMode,
+    windowEdgeSnap: typeof raw.windowEdgeSnap === 'boolean' ? raw.windowEdgeSnap : (fallback.windowEdgeSnap ?? true),
+    windowEdgeSnapMargin: Math.round(clampNum(raw.windowEdgeSnapMargin, 4, 32, fallback.windowEdgeSnapMargin ?? 14)),
+    windowDragOpacity: clampNum(raw.windowDragOpacity, 0.35, 1.0, fallback.windowDragOpacity ?? 0.72),
+    windowDragHeaderOnly: typeof raw.windowDragHeaderOnly === 'boolean' ? raw.windowDragHeaderOnly : (fallback.windowDragHeaderOnly ?? true),
+    windowCompactMode: typeof raw.windowCompactMode === 'boolean' ? raw.windowCompactMode : (fallback.windowCompactMode ?? false),
+    quickHudVisible: typeof raw.quickHudVisible === 'boolean' ? raw.quickHudVisible : (fallback.quickHudVisible ?? true),
+    quickFullscreenBtn: typeof raw.quickFullscreenBtn === 'boolean' ? raw.quickFullscreenBtn : (fallback.quickFullscreenBtn ?? true),
+    quickBounceBtn: typeof raw.quickBounceBtn === 'boolean' ? raw.quickBounceBtn : (fallback.quickBounceBtn ?? true),
+    quickCameraModeBtn: typeof raw.quickCameraModeBtn === 'boolean' ? raw.quickCameraModeBtn : (fallback.quickCameraModeBtn ?? true),
+    quickResetCamBtn: typeof raw.quickResetCamBtn === 'boolean' ? raw.quickResetCamBtn : (fallback.quickResetCamBtn ?? true),
+    quickFullscreenHideUi: typeof raw.quickFullscreenHideUi === 'boolean' ? raw.quickFullscreenHideUi : (fallback.quickFullscreenHideUi ?? false),
+    quickFullscreenAutoZen: typeof raw.quickFullscreenAutoZen === 'boolean' ? raw.quickFullscreenAutoZen : (fallback.quickFullscreenAutoZen ?? true),
+    quickHudSide: raw.quickHudSide === 'right' ? 'right' : (fallback.quickHudSide === 'right' ? 'right' : 'left'),
+    quickHudIconScale: clampNum(raw.quickHudIconScale, 0.75, 1.45, fallback.quickHudIconScale ?? 1.0),
+    quickHudButtonGap: Math.round(clampNum(raw.quickHudButtonGap, 4, 20, fallback.quickHudButtonGap ?? 10)),
+    quickHudBottomOffset: Math.round(clampNum(raw.quickHudBottomOffset, 0, 120, fallback.quickHudBottomOffset ?? 0)),
+    quickHudOpacity: clampNum(raw.quickHudOpacity, 0.35, 1.0, fallback.quickHudOpacity ?? 0.96),
   };
 }
 

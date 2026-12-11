@@ -9,215 +9,147 @@ import {
   ShaderPresetInfo,
   StageAutoLuminousConfig,
 } from '../types';
+import {
+  AdvancedRenderConfig,
+  createDefaultAdvancedRenderConfig,
+  createDefaultMaterialSlotOverride,
+  MaterialRole,
+  materialRoleToIndex,
+  MaterialSlotOverride,
+} from './AdvancedRenderConfig';
+
+import wetSugarcoatDropletUrl from '../assets/images/wet_sugarcoat_droplets_4k_1796861594619.jpg';
 
 export const SHADER_PRESETS: ShaderPresetInfo[] = [
   {
-    id: 'ue5_pbr',
-    name: 'UE5 PBR',
-    badge: 'Realistic · BRDF',
-    summary: 'Calibrated Cook-Torrance GGX, Smith visibility, studio dome IBL & crisp cavity AO.',
+    id: 'matte',
+    name: 'Matte',
+    badge: 'UE5 · Velvet PBR',
+    summary: 'UE5 soft Cook-Torrance velvet matte diffusion, Oren-Nayar wrap scatter, subsurface skin warmth & cavity AO.',
     swatch: '#e2e8f0',
-    realistic: true,
-  },
-  {
-    id: 'bodycam',
-    name: 'Bodycam FPS',
-    badge: 'Photoreal · CMOS',
-    summary: 'Co-axial chest light beam, deep CMOS shadow toe, highlight clipping, micro-grit & ISO grain.',
-    swatch: '#94a3b8',
-    realistic: true,
-  },
-  {
-    id: 'wet_clearcoat',
-    name: 'Wet Clearcoat',
-    badge: 'Realistic · Coat',
-    summary: 'Deep wet-darkened undercoat under mirror IOR 1.5 dielectric clearcoat highlights.',
-    swatch: '#38bdf8',
-    realistic: true,
-  },
-  {
-    id: 'rtx_studio',
-    name: 'RTX GI Studio',
-    badge: 'Realistic · GI',
-    summary: 'Moody sky/stage GI bounce, crevice contact AO & sharp metallic reflections.',
-    swatch: '#34d399',
     realistic: true,
   },
   {
     id: 'metallic',
     name: 'Metallic',
-    badge: 'PBR · Chrome',
-    summary: 'GGX metallic reflections, Schlick Fresnel sheen & studio IBL.',
-    swatch: '#facc15',
-  },
-  {
-    id: 'toon',
-    name: 'Toon Cel',
-    badge: 'Cel · Bands',
-    summary: 'Bold multi-band cel steps, readable shadow contrast & crisp ink rim.',
-    swatch: '#60a5fa',
-  },
-  {
-    id: 'simple_anime',
-    name: 'Simple Anime',
-    badge: 'Anime · Clean',
-    summary: 'Balanced idol anime shading, warm shadow terminator & crisp hair ribbon.',
-    swatch: '#f472b6',
-  },
-  {
-    id: 'dlss5',
-    name: 'DLSS5',
-    badge: 'Ultra · Crisp',
-    summary: 'Razor-sharp edge clarity, deep micro-contrast & focused studio highlights.',
+    badge: 'DLSS5 · Chrome BRDF',
+    summary: 'DLSS5 ultra-crisp edge sharpness, anisotropic brushed chrome reflections & mirror studio Fresnel.',
     swatch: '#22d3ee',
+    realistic: true,
+  },
+  {
+    id: 'blender_wet_sugarcoat',
+    name: 'Blender Wet & Sugarcoat',
+    badge: '4K Rain · See-Through',
+    summary: 'Blender wet clearcoat with 4K beaded water particles, sparkling micro-sugarcoat crystals & translucent see-through depth.',
+    swatch: '#7dd3fc',
+    realistic: true,
   },
 ];
 
 export const DEFAULT_SHADER_PARAMS: ShaderParams = {
-  saturation: 1.02,
+  saturation: 1.04,
   contrast: 1.10,
   lightAzimuth: 36,
   lightElevation: 44,
   keyLightTint: '#fff5ea',
-  rimIntensity: 0.34,
-  glossiness: 0.60,
+  rimIntensity: 0.36,
+  glossiness: 0.58,
   specularIntensity: 1.10,
-  metallic: 0.14,
-  toonSteps: 3,
-  toonSoftness: 0.035,
-  shadowDepth: 1.15,
-  animeWarmth: 0.78,
-  animeHairSpec: 0.90,
+  aoStrength: 1.05,
+  exposure: 0.90,
+
+  matteVelvet: 0.65,
+  matteMicroGrain: 0.35,
+  matteScatter: 0.72,
+  sssStrength: 0.68,
+
+  metallic: 0.78,
   dlssSharpness: 0.92,
   dlssClarity: 0.95,
-  dlssSkinGlow: 0.55,
-  sssStrength: 1.05,
-  clearcoat: 1.15,
-  aoStrength: 1.05,
-  exposure: 0.88,
-  bodycamBeam: 1.15,
-  bodycamGrit: 0.90,
-  bodycamGrain: 0.55,
+  metalAnisotropy: 0.72,
+  metalChromeDepth: 0.85,
+
+  clearcoat: 1.25,
+  wetSeeThrough: 0.88,
+  rainDropletDensity: 1.15,
+  rainDropletSize: 1.05,
+  rainSlideSpeed: 0.32,
+  sugarcoatSparkle: 1.10,
+  sugarcoatRoughness: 0.08,
+  wetEdgeFresnel: 0.92,
+  wetRefractionIor: 1.42,
+  wetAbsorption: 0.32,
 };
 
 export const DEFAULT_PER_SHADER_PARAMS: Record<ShaderId, ShaderParams> = {
-  ue5_pbr: {
+  matte: {
     ...DEFAULT_SHADER_PARAMS,
     saturation: 1.02,
-    contrast: 1.10,
-    glossiness: 0.60,
-    specularIntensity: 1.12,
-    metallic: 0.12,
+    contrast: 1.08,
+    glossiness: 0.24,
+    specularIntensity: 0.65,
+    metallic: 0.02,
     rimIntensity: 0.32,
-    aoStrength: 1.05,
-    exposure: 0.88,
+    aoStrength: 1.08,
+    exposure: 0.92,
+    matteVelvet: 0.75,
+    matteMicroGrain: 0.42,
+    matteScatter: 0.84,
+    sssStrength: 0.72,
     lightAzimuth: 36,
     lightElevation: 44,
-  },
-  bodycam: {
-    ...DEFAULT_SHADER_PARAMS,
-    saturation: 0.90,
-    contrast: 1.15,
-    glossiness: 0.66,
-    specularIntensity: 1.25,
-    metallic: 0.10,
-    rimIntensity: 0.24,
-    aoStrength: 1.08,
-    exposure: 1.02,
-    bodycamBeam: 1.05,
-    bodycamGrit: 0.75,
-    bodycamGrain: 0.28,
-    lightAzimuth: -26,
-    lightElevation: 52,
-    keyLightTint: '#f7f9ff',
-  },
-  wet_clearcoat: {
-    ...DEFAULT_SHADER_PARAMS,
-    saturation: 1.06,
-    contrast: 1.14,
-    glossiness: 0.86,
-    specularIntensity: 1.35,
-    clearcoat: 1.15,
-    aoStrength: 0.95,
-    rimIntensity: 0.44,
-    exposure: 0.88,
-    lightAzimuth: 32,
-    lightElevation: 50,
-    keyLightTint: '#ffffff',
-  },
-  rtx_studio: {
-    ...DEFAULT_SHADER_PARAMS,
-    saturation: 1.04,
-    contrast: 1.12,
-    glossiness: 0.72,
-    specularIntensity: 1.22,
-    metallic: 0.22,
-    sssStrength: 0.48,
-    aoStrength: 1.12,
-    rimIntensity: 0.40,
-    exposure: 0.90,
-    lightAzimuth: 40,
-    lightElevation: 42,
-    keyLightTint: '#f5f8ff',
+    keyLightTint: '#fff5ea',
   },
   metallic: {
     ...DEFAULT_SHADER_PARAMS,
-    saturation: 1.12,
-    contrast: 1.10,
-    metallic: 0.78,
-    glossiness: 0.72,
-    specularIntensity: 1.20,
-    rimIntensity: 0.60,
-    lightAzimuth: 35,
+    saturation: 1.08,
+    contrast: 1.14,
+    metallic: 0.82,
+    glossiness: 0.76,
+    specularIntensity: 1.26,
+    dlssSharpness: 0.94,
+    dlssClarity: 0.96,
+    metalAnisotropy: 0.78,
+    metalChromeDepth: 0.92,
+    rimIntensity: 0.56,
+    aoStrength: 1.02,
+    exposure: 0.92,
+    lightAzimuth: 34,
+    lightElevation: 46,
+    keyLightTint: '#f5f9ff',
   },
-  toon: {
+  blender_wet_sugarcoat: {
     ...DEFAULT_SHADER_PARAMS,
     saturation: 1.08,
-    contrast: 1.10,
-    toonSteps: 3,
-    toonSoftness: 0.035,
-    shadowDepth: 1.15,
-    glossiness: 0.62,
-    specularIntensity: 0.85,
-    rimIntensity: 0.45,
-    lightAzimuth: 34,
-  },
-  simple_anime: {
-    ...DEFAULT_SHADER_PARAMS,
-    saturation: 1.06,
-    contrast: 1.08,
-    animeWarmth: 0.78,
-    animeHairSpec: 0.90,
-    glossiness: 0.56,
-    specularIntensity: 0.82,
-    rimIntensity: 0.34,
-    lightAzimuth: 30,
-  },
-  dlss5: {
-    ...DEFAULT_SHADER_PARAMS,
-    saturation: 1.06,
-    contrast: 1.14,
-    dlssSharpness: 0.92,
-    dlssClarity: 0.95,
-    dlssSkinGlow: 0.55,
-    glossiness: 0.66,
-    specularIntensity: 1.10,
-    rimIntensity: 0.42,
+    contrast: 1.12,
+    glossiness: 0.86,
+    specularIntensity: 1.38,
+    clearcoat: 1.28,
+    wetSeeThrough: 0.92,
+    sssStrength: 0.88,
+    rainDropletDensity: 1.15,
+    rainDropletSize: 1.08,
+    rainSlideSpeed: 0.32,
+    sugarcoatSparkle: 1.15,
+    sugarcoatRoughness: 0.075,
+    wetEdgeFresnel: 0.96,
+    wetRefractionIor: 1.44,
+    wetAbsorption: 0.30,
+    aoStrength: 0.96,
+    rimIntensity: 0.52,
     exposure: 0.90,
-    lightAzimuth: 34,
+    lightAzimuth: 32,
+    lightElevation: 50,
+    keyLightTint: '#ffffff',
   },
 };
 
 export function createDefaultShaderSettingsMap(): Record<ShaderId, ShaderParams> {
   return {
-    ue5_pbr: { ...DEFAULT_PER_SHADER_PARAMS.ue5_pbr },
-    bodycam: { ...DEFAULT_PER_SHADER_PARAMS.bodycam },
-    wet_clearcoat: { ...DEFAULT_PER_SHADER_PARAMS.wet_clearcoat },
-    rtx_studio: { ...DEFAULT_PER_SHADER_PARAMS.rtx_studio },
+    matte: { ...DEFAULT_PER_SHADER_PARAMS.matte },
     metallic: { ...DEFAULT_PER_SHADER_PARAMS.metallic },
-    toon: { ...DEFAULT_PER_SHADER_PARAMS.toon },
-    simple_anime: { ...DEFAULT_PER_SHADER_PARAMS.simple_anime },
-    dlss5: { ...DEFAULT_PER_SHADER_PARAMS.dlss5 },
+    blender_wet_sugarcoat: { ...DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat },
   };
 }
 
@@ -258,8 +190,6 @@ export interface JiggleShaderUniforms {
   uUseVertexThigh: { value: number };
   uUseVertexBelly: { value: number };
   uZZZSquashVolume: { value: THREE.Vector4 };
-  uJellyWaveA: { value: THREE.Vector4 };
-  uJellyWaveB: { value: THREE.Vector4 };
 
   // Body Proportions (Boob / Waist / Ass / Thigh Sculpting & Clearance)
   uModelHeight: { value: number };
@@ -282,36 +212,198 @@ export interface JiggleShaderUniforms {
   uTime: { value: number };
   uSaturation: { value: number };
   uContrast: { value: number };
-  uMetallic: { value: number };
-  uGlossiness: { value: number };
   uRimIntensity: { value: number };
-  uShadowDepth: { value: number };
+  uGlossiness: { value: number };
   uSpecularIntensity: { value: number };
-  uToonSteps: { value: number };
-  uToonSoftness: { value: number };
-  uAnimeWarmth: { value: number };
-  uAnimeHairSpec: { value: number };
-  uDlssSharpness: { value: number };
-  uDlssClarity: { value: number };
-  uDlssSkinGlow: { value: number };
-  uSssStrength: { value: number };
-  uClearcoat: { value: number };
   uAoStrength: { value: number };
   uExposure: { value: number };
-  uBodycamBeam: { value: number };
-  uBodycamGrit: { value: number };
-  uBodycamGrain: { value: number };
+  // Matte Shader
+  uMatteVelvet: { value: number };
+  uMatteMicroGrain: { value: number };
+  uMatteScatter: { value: number };
+  uSssStrength: { value: number };
+  // Metallic Shader (DLSS5 + Chrome)
+  uMetallic: { value: number };
+  uDlssSharpness: { value: number };
+  uDlssClarity: { value: number };
+  uMetalAnisotropy: { value: number };
+  uMetalChromeDepth: { value: number };
+  // Blender Wet & Sugarcoat Shader
+  uWetSugarTex: { value: THREE.Texture };
+  uClearcoat: { value: number };
+  uWetSeeThrough: { value: number };
+  uRainDropletDensity: { value: number };
+  uRainDropletSize: { value: number };
+  uRainSlideSpeed: { value: number };
+  uSugarcoatSparkle: { value: number };
+  uSugarcoatRoughness: { value: number };
+  uWetEdgeFresnel: { value: number };
+  uWetRefractionIor: { value: number };
+  uWetAbsorption: { value: number };
   uKeyLightColor: { value: THREE.Color };
   uLightDir: { value: THREE.Vector3 };
   uLightDirView: { value: THREE.Vector3 };
   uMaskOutputMode: { value: number };
   uMaskBodyParts: { value: THREE.Vector2 };
   uHasActiveMorphs: { value: number };
+
+  // Advanced Multi-Light Rig & HDR Environment
+  uFillLightDirView: { value: THREE.Vector3 };
+  uFillLightColor: { value: THREE.Color };
+  uRimLightColor: { value: THREE.Color };
+  uRimLightWidth: { value: number };
+  uPointLightPosView: { value: THREE.Vector3 };
+  uPointLightColor: { value: THREE.Color };
+  uPointLightRadius: { value: number };
+  uSpotLightPosView: { value: THREE.Vector3 };
+  uSpotLightDirView: { value: THREE.Vector3 };
+  uSpotLightColor: { value: THREE.Color };
+  uSpotLightParams: { value: THREE.Vector4 };
+  uHdrEnvIntensity: { value: number };
+  uAdvAoStrength: { value: number };
+  uContactShadowStrength: { value: number };
+  uSpecAntialias: { value: number };
+
+  // Modular Rendering Layers (Packed vec4s for tiny WebGL uniform footprint)
+  uMicroDetailTex: { value: THREE.DataTexture };
+  uSkinParamsA: { value: THREE.Vector4 };
+  uSkinParamsB: { value: THREE.Vector4 };
+  uSkinParamsC: { value: THREE.Vector4 };
+  uSkinParamsD: { value: THREE.Vector4 };
+  uSkinSssTint: { value: THREE.Color };
+  uWetParamsA: { value: THREE.Vector4 };
+  uWetParamsB: { value: THREE.Vector4 };
+  uWetParamsC: { value: THREE.Vector4 };
+  uHairParamsA: { value: THREE.Vector4 };
+  uHairParamsB: { value: THREE.Vector4 };
+  uHairParamsC: { value: THREE.Vector4 };
+  uHairStrandFreq: { value: number };
+  uToonParamsA: { value: THREE.Vector4 };
+  uToonParamsB: { value: THREE.Vector4 };
+  uToonParamsC: { value: THREE.Vector4 };
+  uToonShadowTint: { value: THREE.Color };
+  uOutlineParams: { value: THREE.Vector4 }; // width, distFade, enabled, 0
+  uOutlineColor: { value: THREE.Color };
+}
+
+export interface CharacterMaterialLocalUniforms {
+  uMatRole: { value: number };
+  uMatOverrideA: { value: THREE.Vector4 }; // overrideEnabled, roughnessOverride, specularOverride, clearcoatOverride
+  uMatOverrideB: { value: THREE.Vector4 }; // sssWeight, hairAnisoWeight, wetnessWeight, toonWeight
+  uMatOverrideC: { value: THREE.Vector4 }; // rimWeight, normalStrength, outlineWeight, specPowerNorm
+  uMatSphereMap: { value: THREE.Texture };
+  uMatSphereMode: { value: number };
+  uMatDiffuseTint: { value: THREE.Vector4 };
+}
+
+let cachedMicroDetailTex: THREE.DataTexture | null = null;
+let cachedDummyWhiteTex: THREE.DataTexture | null = null;
+
+export function getSharedMicroDetailTexture(): THREE.DataTexture {
+  if (cachedMicroDetailTex) return cachedMicroDetailTex;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  const fract = (v: number) => v - Math.floor(v);
+  const hash2 = (x: number, y: number) => fract(Math.sin(x * 127.1 + y * 311.7) * 43758.5453);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const nx = x / size;
+      const ny = y / size;
+      // Tileable trigonometric micro-pores (R), vertical strand noise (G), sweat droplets (B/A)
+      const poreA = Math.sin(nx * Math.PI * 12) * Math.cos(ny * Math.PI * 12) * 0.5 + 0.5;
+      const poreB = hash2(x, y);
+      const skinPore = Math.max(0, Math.min(255, Math.round((poreA * 0.55 + poreB * 0.45) * 255)));
+
+      const strandWave =
+        Math.sin(nx * Math.PI * 22 + Math.sin(ny * Math.PI * 4) * 0.8) * 0.5 + 0.5;
+      const strandGrain = Math.max(0, Math.min(255, Math.round((strandWave * 0.72 + poreB * 0.28) * 255)));
+
+      const cellX = fract(nx * 6);
+      const cellY = fract(ny * 4 + Math.floor(nx * 6) * 0.37);
+      const dx = cellX - 0.5;
+      const dy = (cellY - 0.5) * 1.4;
+      const d2 = dx * dx + dy * dy;
+      const dropMask = Math.max(0, 1 - d2 * 11.5);
+      const dropVal = Math.max(0, Math.min(255, Math.round(dropMask * 255)));
+      const dropSlope = Math.max(0, Math.min(255, Math.round((0.5 + dx * 2.2) * 255)));
+
+      data[idx] = skinPore;
+      data[idx + 1] = strandGrain;
+      data[idx + 2] = dropVal;
+      data[idx + 3] = dropSlope;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  cachedMicroDetailTex = tex;
+  return tex;
+}
+
+let cachedWetSugarcoatTex: THREE.Texture | null = null;
+
+export function getSharedWetSugarcoatTexture(): THREE.Texture {
+  if (cachedWetSugarcoatTex) return cachedWetSugarcoatTex;
+  let fallbackCanvas: HTMLCanvasElement | null = null;
+  if (typeof document !== 'undefined') {
+    fallbackCanvas = document.createElement('canvas');
+    fallbackCanvas.width = 4;
+    fallbackCanvas.height = 4;
+    const ctx = fallbackCanvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#202226';
+      ctx.fillRect(0, 0, 4, 4);
+    }
+  }
+  const tex: THREE.Texture = fallbackCanvas
+    ? new THREE.Texture(fallbackCanvas as TexImageSource)
+    : new THREE.DataTexture(new Uint8Array([32, 34, 38, 255]), 1, 1, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  cachedWetSugarcoatTex = tex;
+
+  if (typeof window !== 'undefined' && fallbackCanvas) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      tex.image = img;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = 2;
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.needsUpdate = true;
+    };
+    img.src = wetSugarcoatDropletUrl;
+  }
+
+  return tex;
+}
+
+export function getSharedDummyWhiteTexture(): THREE.DataTexture {
+  if (cachedDummyWhiteTex) return cachedDummyWhiteTex;
+  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedDummyWhiteTex = tex;
+  return tex;
 }
 
 export function createGlobalShaderUniforms(): JiggleShaderUniforms {
-  const azRad = (DEFAULT_PER_SHADER_PARAMS.ue5_pbr.lightAzimuth * Math.PI) / 180;
-  const elRad = (DEFAULT_PER_SHADER_PARAMS.ue5_pbr.lightElevation * Math.PI) / 180;
+  const azRad = (DEFAULT_PER_SHADER_PARAMS.matte.lightAzimuth * Math.PI) / 180;
+  const elRad = (DEFAULT_PER_SHADER_PARAMS.matte.lightElevation * Math.PI) / 180;
   const cosEl = Math.cos(elRad);
   const lDir = new THREE.Vector3(Math.sin(azRad) * cosEl, Math.sin(elRad), Math.cos(azRad) * cosEl).normalize();
 
@@ -337,8 +429,6 @@ export function createGlobalShaderUniforms(): JiggleShaderUniforms {
     uUseVertexThigh: { value: 1.0 },
     uUseVertexBelly: { value: 1.0 },
     uZZZSquashVolume: { value: new THREE.Vector4(1.15, 1.05, 0.95, 0.78) },
-    uJellyWaveA: { value: new THREE.Vector4(0.0, 0.0, 1.25, 0.0) },
-    uJellyWaveB: { value: new THREE.Vector4(0.0, 0.0, 0.0, 0.0) },
 
     uModelHeight: { value: 1.66 },
     uBoobCenter: { value: new THREE.Vector3(0.070, 1.19, 0.072) },
@@ -355,35 +445,81 @@ export function createGlobalShaderUniforms(): JiggleShaderUniforms {
     uHideInnerBody: { value: 0.0 },
     uClothesCoverActive: { value: 1.0 },
 
-    uShaderMode: { value: 4.0 },
+    uShaderMode: { value: 0.0 },
     uTime: { value: 0.0 },
-    uSaturation: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.saturation },
-    uContrast: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.contrast },
-    uMetallic: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.metallic },
-    uGlossiness: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.glossiness },
-    uRimIntensity: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.rimIntensity },
-    uShadowDepth: { value: DEFAULT_PER_SHADER_PARAMS.toon.shadowDepth },
-    uSpecularIntensity: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.specularIntensity },
-    uToonSteps: { value: DEFAULT_PER_SHADER_PARAMS.toon.toonSteps },
-    uToonSoftness: { value: DEFAULT_PER_SHADER_PARAMS.toon.toonSoftness },
-    uAnimeWarmth: { value: DEFAULT_PER_SHADER_PARAMS.simple_anime.animeWarmth },
-    uAnimeHairSpec: { value: DEFAULT_PER_SHADER_PARAMS.simple_anime.animeHairSpec },
-    uDlssSharpness: { value: DEFAULT_PER_SHADER_PARAMS.dlss5.dlssSharpness },
-    uDlssClarity: { value: DEFAULT_PER_SHADER_PARAMS.dlss5.dlssClarity },
-    uDlssSkinGlow: { value: DEFAULT_PER_SHADER_PARAMS.dlss5.dlssSkinGlow },
-    uSssStrength: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.sssStrength },
-    uClearcoat: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.clearcoat },
-    uAoStrength: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.aoStrength },
-    uExposure: { value: DEFAULT_PER_SHADER_PARAMS.ue5_pbr.exposure },
-    uBodycamBeam: { value: DEFAULT_PER_SHADER_PARAMS.bodycam.bodycamBeam },
-    uBodycamGrit: { value: DEFAULT_PER_SHADER_PARAMS.bodycam.bodycamGrit },
-    uBodycamGrain: { value: DEFAULT_PER_SHADER_PARAMS.bodycam.bodycamGrain },
-    uKeyLightColor: { value: new THREE.Color(DEFAULT_PER_SHADER_PARAMS.ue5_pbr.keyLightTint) },
+    uSaturation: { value: DEFAULT_PER_SHADER_PARAMS.matte.saturation },
+    uContrast: { value: DEFAULT_PER_SHADER_PARAMS.matte.contrast },
+    uRimIntensity: { value: DEFAULT_PER_SHADER_PARAMS.matte.rimIntensity },
+    uGlossiness: { value: DEFAULT_PER_SHADER_PARAMS.matte.glossiness },
+    uSpecularIntensity: { value: DEFAULT_PER_SHADER_PARAMS.matte.specularIntensity },
+    uAoStrength: { value: DEFAULT_PER_SHADER_PARAMS.matte.aoStrength },
+    uExposure: { value: DEFAULT_PER_SHADER_PARAMS.matte.exposure },
+
+    uMatteVelvet: { value: DEFAULT_PER_SHADER_PARAMS.matte.matteVelvet },
+    uMatteMicroGrain: { value: DEFAULT_PER_SHADER_PARAMS.matte.matteMicroGrain },
+    uMatteScatter: { value: DEFAULT_PER_SHADER_PARAMS.matte.matteScatter },
+    uSssStrength: { value: DEFAULT_PER_SHADER_PARAMS.matte.sssStrength },
+
+    uMetallic: { value: DEFAULT_PER_SHADER_PARAMS.metallic.metallic },
+    uDlssSharpness: { value: DEFAULT_PER_SHADER_PARAMS.metallic.dlssSharpness },
+    uDlssClarity: { value: DEFAULT_PER_SHADER_PARAMS.metallic.dlssClarity },
+    uMetalAnisotropy: { value: DEFAULT_PER_SHADER_PARAMS.metallic.metalAnisotropy },
+    uMetalChromeDepth: { value: DEFAULT_PER_SHADER_PARAMS.metallic.metalChromeDepth },
+
+    uWetSugarTex: { value: getSharedWetSugarcoatTexture() },
+    uClearcoat: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.clearcoat },
+    uWetSeeThrough: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetSeeThrough },
+    uRainDropletDensity: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.rainDropletDensity },
+    uRainDropletSize: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.rainDropletSize },
+    uRainSlideSpeed: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.rainSlideSpeed },
+    uSugarcoatSparkle: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.sugarcoatSparkle },
+    uSugarcoatRoughness: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.sugarcoatRoughness },
+    uWetEdgeFresnel: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetEdgeFresnel },
+    uWetRefractionIor: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetRefractionIor },
+    uWetAbsorption: { value: DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetAbsorption },
+
+    uKeyLightColor: { value: new THREE.Color(DEFAULT_PER_SHADER_PARAMS.matte.keyLightTint) },
     uLightDir: { value: lDir },
     uLightDirView: { value: lDir.clone() },
     uMaskOutputMode: { value: 0.0 },
     uMaskBodyParts: { value: new THREE.Vector2(0.0, 0.0) },
     uHasActiveMorphs: { value: 0.0 },
+
+    uFillLightDirView: { value: new THREE.Vector3(-0.7, 0.45, -0.55).normalize() },
+    uFillLightColor: { value: new THREE.Color('#86aef0').multiplyScalar(0.45) },
+    uRimLightColor: { value: new THREE.Color('#dff2ff').multiplyScalar(0.85) },
+    uRimLightWidth: { value: 3.2 },
+    uPointLightPosView: { value: new THREE.Vector3(1.3, 1.5, 1.5) },
+    uPointLightColor: { value: new THREE.Color(0, 0, 0) },
+    uPointLightRadius: { value: 5.5 },
+    uSpotLightPosView: { value: new THREE.Vector3(0.0, 2.8, 2.5) },
+    uSpotLightDirView: { value: new THREE.Vector3(0, -0.55, -0.83).normalize() },
+    uSpotLightColor: { value: new THREE.Color(0, 0, 0) },
+    uSpotLightParams: { value: new THREE.Vector4(0.82, 0.94, 0, 0) },
+    uHdrEnvIntensity: { value: 0.0 },
+    uAdvAoStrength: { value: 0.55 },
+    uContactShadowStrength: { value: 0.5 },
+    uSpecAntialias: { value: 0.65 },
+
+    uMicroDetailTex: { value: getSharedMicroDetailTexture() },
+    uSkinParamsA: { value: new THREE.Vector4(1, 0.68, 0.62, 0.72) },
+    uSkinParamsB: { value: new THREE.Vector4(0.44, 0.56, 0.62, 0.52) },
+    uSkinParamsC: { value: new THREE.Vector4(3.4, 0.58, 0.22, 24.0) },
+    uSkinParamsD: { value: new THREE.Vector4(0.65, 0, 0, 0) },
+    uSkinSssTint: { value: new THREE.Color('#ff7d6b') },
+    uWetParamsA: { value: new THREE.Vector4(0, 0.62, 0.14, 0.75) },
+    uWetParamsB: { value: new THREE.Vector4(0.68, 1, 0.32, 0.65) },
+    uWetParamsC: { value: new THREE.Vector4(0.35, 0.94, 0.12, 0.15) },
+    uHairParamsA: { value: new THREE.Vector4(1, 0.88, 0.24, 0.92) },
+    uHairParamsB: { value: new THREE.Vector4(0.08, 0.64, -0.18, 0.78) },
+    uHairParamsC: { value: new THREE.Vector4(0.66, 3.2, 0.52, 0.42) },
+    uHairStrandFreq: { value: 28.0 },
+    uToonParamsA: { value: new THREE.Vector4(0, 1, 3, 0.09) },
+    uToonParamsB: { value: new THREE.Vector4(0.05, 0.34, 0.55, 0.78) },
+    uToonParamsC: { value: new THREE.Vector4(3.2, 0.45, 0.38, 0) },
+    uToonShadowTint: { value: new THREE.Color('#7a74a8') },
+    uOutlineParams: { value: new THREE.Vector4(0.9, 15.0, 0.0, 0.0) },
+    uOutlineColor: { value: new THREE.Color('#1f1624') },
   };
 }
 
@@ -424,259 +560,706 @@ export function syncAnatomyUniforms(
 }
 
 const SHADER_MODE_MAP: Record<ShaderId, number> = {
-  metallic: 0.0,
-  toon: 1.0,
-  simple_anime: 2.0,
-  dlss5: 3.0,
-  ue5_pbr: 4.0,
-  bodycam: 6.0,
-  wet_clearcoat: 7.0,
-  rtx_studio: 8.0,
+  matte: 0.0,
+  metallic: 1.0,
+  blender_wet_sugarcoat: 2.0,
 };
 
 function buildFragmentKernel(shaderId: ShaderId): string {
-  if (shaderId === 'ue5_pbr') {
+  if (shaderId === 'matte') {
     return `
-      // Calibrated UE5 Cook-Torrance PBR in linear HDR (Mali-G57 FP16 fast path)
-      mediump float clNdotL = max(NdotL, 0.0);
+      // UE5 Velvet & Porcelain Matte PBR (Mali-G57 FP16 mobile fast path)
+      mediump float matteGrain = 1.0;
+      if (uMatteMicroGrain > 0.01) {
+        mediump float grainSample = texture2D(uMicroDetailTex, vMmdUv * 18.0).r - 0.5;
+        matteGrain = 1.0 + grainSample * 0.14 * uMatteMicroGrain;
+      }
+
+      mediump float wrapSpan = clamp(0.18 + uMatteScatter * 0.36, 0.08, 0.72);
+      mediump float wrapNdL = clamp((NdotL + wrapSpan) / (1.0 + wrapSpan), 0.0, 1.0);
+      mediump float backWrap = clamp((backNdotL + wrapSpan * 0.65) / (1.0 + wrapSpan * 0.65), 0.0, 1.0);
+      mediump float effRough = clamp(0.88 - uGlossiness * 0.52, 0.24, 0.96);
+
       mediump float VdotH = max(dot(V, H), 0.0);
-      mediump float effRough = clamp(0.64 - uGlossiness * 0.54, 0.05, 0.85);
-      mediump float metal = clamp(uMetallic, 0.0, 1.0);
-      mediump vec3 F0 = mix(vec3(0.04), albedo, metal);
-      mediump vec3 F = mmdFresnel(VdotH, F0);
+      mediump vec3 F = mmdFresnel(VdotH, vec3(0.026));
       mediump float D = mmdGGX(NdotH, effRough);
-      mediump float Vis = mmdVisSmith(clNdotL, NdotV, effRough);
-      mediump vec3 directSpec = (D * Vis) * F * (1.20 * uSpecularIntensity) * clNdotL;
+      mediump float Vis = mmdVisSmith(max(NdotL, 0.0), NdotV, effRough);
+      mediump vec3 directSpec = (D * Vis) * F * (0.48 * uSpecularIntensity) * max(NdotL, 0.0);
 
-      mediump vec3 kD = (vec3(1.0) - F) * (1.0 - metal);
-      mediump vec3 irradiance = mix(vec3(0.11, 0.13, 0.17), vec3(0.24, 0.27, 0.32), vHemiMix);
-      mediump vec3 envRefl = mmdStudioEnv(reflect(-V, N), effRough);
-      mediump vec3 fresnelIBL = mmdFresnel(NdotV, F0);
+      mediump float sssArg = (NdotL + 0.06) * (2.6 - clamp(uSssStrength, 0.0, 1.6) * 0.65);
+      mediump float sssTerm = exp2(-sssArg * sssArg * 1.442695) * (1.0 - NdotV * 0.25);
+      mediump vec3 sssGlow = vec3(0.95, 0.32, 0.22) * sssTerm * uSssStrength * 0.22;
+
+      mediump float invNV = 1.0 - NdotV;
+      mediump float velvetCurve = invNV * invNV;
+      mediump vec3 velvetSheen = mix(albedo, vec3(1.0), 0.42) * velvetCurve * (0.20 * uMatteVelvet);
+
       mediump float cav = mmdCavityAO(N, NdotV, uAoStrength);
+      mediump vec3 irradiance = mix(vec3(0.14, 0.155, 0.195), vec3(0.27, 0.29, 0.34), vHemiMix);
+      mediump vec3 directDiff = albedo * matteGrain * (wrapNdL * 0.84 * uKeyLightColor + backWrap * 0.44 * mix(vec3(0.82, 0.90, 1.0), uKeyLightColor, 0.35) + sssGlow);
+      mediump vec3 indirectDiff = albedo * irradiance * cav;
+      mediump vec3 rim = uKeyLightColor * (invNV * invNV * invNV) * uRimIntensity * 0.26;
 
-      mediump vec3 directDiff = kD * albedo * (clNdotL * 0.86) * uKeyLightColor;
-      mediump vec3 backLightTint = mix(vec3(0.80, 0.89, 1.0), uKeyLightColor, 0.35);
-      mediump vec3 backDiff = kD * albedo * (backNdotL * 0.44) * backLightTint;
-      mediump vec3 backSpec = mmdGGX(backNdotH, max(0.18, effRough)) * F * (0.28 * uSpecularIntensity) * backNdotL * backLightTint;
-      mediump vec3 indirectDiff = kD * albedo * irradiance * cav;
-      mediump vec3 indirectSpec = envRefl * fresnelIBL * (0.34 + uGlossiness * 0.36) * cav;
-      mediump float invNV = 1.0 - NdotV;
-      mediump vec3 rim = uKeyLightColor * (invNV * invNV * invNV) * uRimIntensity * 0.30;
-
-      mediump vec3 col = (directDiff + directSpec * uKeyLightColor + backDiff + backSpec + indirectDiff + indirectSpec + rim) * uExposure;
-    `;
-  }
-
-  if (shaderId === 'bodycam') {
-    return `
-      // Crisp Bodycam Photorealism (NO fisheye, NO blur, NO dFdx quad stalls)
-      mediump float clNdotL = max(NdotL, 0.0);
-      mediump float gritAo = clamp(uAoStrength * (0.65 + 0.45 * uBodycamGrit), 0.0, 1.8);
-      mediump float cav = mmdCavityAO(N, NdotV, gritAo);
-      mediump float beamRough = clamp(0.48 - uGlossiness * 0.38, 0.045, 0.68);
-
-      mediump float beamCone = (NdotV * NdotV) * uBodycamBeam;
-      mediump float Fbeam = mmdFresnel(NdotV, vec3(0.042)).r;
-      mediump float beamSpec = mmdGGX(NdotV, beamRough) * Fbeam * (0.24 * uSpecularIntensity * uBodycamBeam);
-
-      mediump float VdotH = max(dot(V, H), 0.0);
-      mediump float F = mmdFresnel(VdotH, vec3(0.045)).r;
-      mediump float dirSpec = mmdGGX(NdotH, beamRough) * mmdVisSmith(clNdotL, NdotV, beamRough) * F * (1.18 * uSpecularIntensity) * clNdotL;
-      mediump vec3 envSheen = mmdStudioEnv(reflect(-V, N), beamRough) * Fbeam * (0.22 + 0.22 * uBodycamGrit) * cav;
-
-      mediump vec3 ambCol = mix(vec3(0.075, 0.085, 0.105), vec3(0.165, 0.180, 0.205), vHemiMix);
-      mediump vec3 keyCol = uKeyLightColor * (clNdotL * 0.92);
-      mediump vec3 backCol = vec3(0.78, 0.86, 0.98) * (backNdotL * 0.34);
-      mediump vec3 beamCol = vec3(0.98, 0.99, 1.02) * (beamCone * 0.56);
-      mediump float invNV = 1.0 - NdotV;
-      mediump vec3 rim = vec3(0.76, 0.84, 0.94) * (invNV * invNV * invNV) * uRimIntensity * 0.28;
-
-      mediump vec3 col = (albedo * (keyCol + backCol + beamCol + ambCol) * cav + uKeyLightColor * dirSpec + vec3(0.98, 0.99, 1.02) * beamSpec + envSheen + rim) * uExposure;
-
-      mediump float colLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(col * vec3(0.95, 0.99, 1.04), col * vec3(1.02, 1.01, 0.99), smoothstep(0.04, 0.35, colLum));
-
-      mediump float grit = fract(dot(gl_FragCoord.xy + vec2(uTime * 37.0, uTime * 53.0), vec2(0.1031, 0.11369)));
-      mediump float isoNoise = fract(grit * (grit + 0.317)) - 0.5;
-      mediump float darkMask = 1.0 - smoothstep(0.03, 0.30, colLum);
-      col = max(vec3(0.0), col + vec3(isoNoise * (0.010 * darkMask + 0.002) * uBodycamGrain));
-    `;
-  }
-
-  if (shaderId === 'wet_clearcoat') {
-    return `
-      // Dual-Layer Dielectric Clearcoat BRDF in linear HDR (Mali-G57 FP16 fast path)
-      mediump float clNdotL = max(NdotL, 0.0);
-      mediump float coatStrength = clamp(uClearcoat, 0.0, 1.5);
-      mediump float cav = mmdCavityAO(N, NdotV, uAoStrength);
-
-      mediump vec3 baseIrradiance = mix(vec3(0.095, 0.11, 0.145), vec3(0.21, 0.23, 0.28), vHemiMix);
-      mediump vec3 backLightTint = vec3(0.80, 0.90, 1.0);
-      mediump vec3 baseDiff = albedo * (clNdotL * 0.72 * uKeyLightColor + backNdotL * 0.40 * backLightTint + baseIrradiance) * cav;
-      mediump float baseSpec = mmdGGX(NdotH, 0.42) * 0.032 * smoothstep(-0.1, 0.3, NdotL);
-
-      mediump float coatRough = mix(0.14, 0.032, clamp(coatStrength * 0.75 + uGlossiness * 0.25, 0.0, 1.0));
-      mediump float VdotH = max(dot(V, H), 0.0);
-      mediump float Fcoat = mmdFresnel(VdotH, vec3(0.04)).r * clamp(coatStrength, 0.0, 1.2);
-      mediump float Dcoat = mmdGGX(NdotH, coatRough);
-      mediump float VisCoat = mmdVisSmith(clNdotL, NdotV, coatRough);
-      mediump float coatDirect = Dcoat * VisCoat * Fcoat * (1.45 * uSpecularIntensity) * clNdotL;
-      mediump float backCoatSpec = mmdGGX(backNdotH, max(0.08, coatRough)) * Fcoat * (0.42 * uSpecularIntensity) * backNdotL;
-
-      mediump vec3 refl = reflect(-V, N);
-      mediump vec3 coatEnv = mmdStudioEnv(refl, coatRough);
-      mediump float Fview = mmdFresnel(NdotV, vec3(0.04)).r * coatStrength;
-      mediump vec3 coatRefl = coatEnv * Fview * 0.72;
-      mediump float invNV = 1.0 - NdotV;
-      mediump vec3 rim = vec3(0.78, 0.94, 1.0) * (invNV * invNV * invNV) * uRimIntensity * 0.42 * coatStrength;
-
-      mediump vec3 wetBase = baseDiff * (1.0 - Fview * 0.52) + baseDiff * albedo * 0.16 * coatStrength;
-      mediump vec3 col = (wetBase + albedo * baseSpec + uKeyLightColor * coatDirect + backLightTint * backCoatSpec + coatRefl + rim) * uExposure;
-    `;
-  }
-
-  if (shaderId === 'rtx_studio') {
-    return `
-      // RTX GI Studio in linear HDR (Mali-G57 FP16 fast path)
-      mediump float clNdotL = max(NdotL, 0.0);
-      mediump float cav = mmdCavityAO(N, NdotV, uAoStrength);
-      mediump float effRough = clamp(0.54 - uGlossiness * 0.48, 0.04, 0.78);
-      mediump float metal = clamp(uMetallic * 0.55, 0.0, 0.95);
-      mediump vec3 F0 = mix(vec3(0.042), albedo, metal);
-      mediump float VdotH = max(dot(V, H), 0.0);
-      mediump vec3 F = mmdFresnel(VdotH, F0);
-      mediump float D = mmdGGX(NdotH, effRough);
-      mediump float Vis = mmdVisSmith(clNdotL, NdotV, effRough);
-
-      mediump float upMix = vHemiMix;
-      mediump float downBounce = clamp(1.0 - upMix * 1.45, 0.0, 1.0);
-      mediump vec3 skyGI = mix(vec3(0.10, 0.125, 0.175), vec3(0.24, 0.27, 0.33), upMix);
-      mediump vec3 floorGI = vec3(0.115, 0.08, 0.165) * downBounce * (0.45 + 0.55 * clamp(uSssStrength * 0.6, 0.2, 1.0));
-      mediump vec3 totalGI = (skyGI + floorGI) * cav;
-
-      mediump vec3 envRefl = mmdStudioEnv(reflect(-V, N), effRough);
-      mediump vec3 fresnelIBL = mmdFresnel(NdotV, F0);
-      mediump vec3 kD = (vec3(1.0) - F) * (1.0 - metal);
-
-      mediump vec3 direct = kD * albedo * (clNdotL * 0.90) * uKeyLightColor + (D * Vis) * F * (1.3 * uSpecularIntensity) * uKeyLightColor * clNdotL;
-      mediump vec3 backLightTint = mix(vec3(0.78, 0.88, 1.0), uKeyLightColor, 0.3);
-      mediump vec3 backFill = kD * albedo * (backNdotL * 0.45) * backLightTint + mmdGGX(backNdotH, max(0.16, effRough)) * F * (0.30 * uSpecularIntensity) * backLightTint * backNdotL;
-      mediump vec3 indirect = kD * albedo * totalGI + envRefl * fresnelIBL * (0.40 + uGlossiness * 0.42) * cav;
-      mediump float invNV = 1.0 - NdotV;
-      mediump vec3 rim = mix(vec3(0.55, 0.88, 1.0), uKeyLightColor, 0.35) * (invNV * invNV * invNV) * uRimIntensity * 0.34;
-
-      mediump vec3 col = (direct + backFill + indirect + rim) * uExposure;
+      mediump vec3 col = (directDiff * cav + indirectDiff + directSpec * uKeyLightColor + velvetSheen + rim) * uExposure;
     `;
   }
 
   if (shaderId === 'metallic') {
     return `
-      mediump float wrap = clamp((NdotL + 0.28) * 0.78125, 0.0, 1.0);
-      mediump float studioWrap = max(wrap, backNdotL * 0.56);
-      mediump float D = mmdGGX(NdotH, max(0.06, rough * 0.72));
-      mediump float baseF0 = mix(0.04, 0.92, uMetallic);
-      mediump float oneMinusVdotH = 1.0 - clamp(dot(V, H), 0.0, 1.0);
-      mediump float v2 = oneMinusVdotH * oneMinusVdotH;
-      mediump float v5 = v2 * v2 * oneMinusVdotH;
-      mediump float F = baseF0 + (1.0 - baseF0) * v5;
-      mediump float spec = min(2.8, D * F * 0.34) * uSpecularIntensity * smoothstep(-0.15, 0.3, NdotL);
-      mediump float backSpec = min(1.6, mmdGGX(backNdotH, max(0.10, rough * 0.78)) * F * 0.24) * uSpecularIntensity * backNdotL;
+      // DLSS5 Ultra-Crisp Anisotropic Chrome & Metallic BRDF (Mali-G57 FP16 fast path)
+      mediump float lumaAl = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+      mediump float edgePunch = clamp((1.0 - NdotV) * 0.32 * uDlssSharpness, 0.0, 0.28);
+      mediump vec3 sharpAlbedo = max(vec3(0.0), albedo * (1.0 + edgePunch * 0.65) + (albedo - vec3(lumaAl)) * (0.22 * uDlssSharpness));
+
+      mediump float metal = clamp(uMetallic, 0.0, 1.0);
+      mediump float effRough = clamp(0.56 - uGlossiness * 0.50, 0.04, 0.76);
+      mediump float clNdotL = max(NdotL, 0.0);
+      mediump float wrapDiff = clamp(max((NdotL + 0.18) * 0.84745, backNdotL * 0.54), 0.0, 1.0);
+      mediump float clarMix = clamp(uDlssClarity * 0.68, 0.0, 1.0);
+      mediump float shadowCurve = mix(wrapDiff, wrapDiff * wrapDiff, 0.34 * clarMix);
+
+      mediump vec3 F0 = mix(vec3(0.045), max(sharpAlbedo, vec3(0.18)), metal);
+      mediump float VdotH = max(dot(V, H), 0.0);
+      mediump vec3 F = mmdFresnel(VdotH, F0);
+      mediump float D = mmdGGX(NdotH, effRough);
+      mediump float Vis = mmdVisSmith(clNdotL, NdotV, effRough);
+
+      mediump vec3 refAxisM = abs(N.y) < 0.94 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+      mediump vec3 Tmet = normalize(cross(refAxisM, N));
+      mediump float TdH = dot(Tmet, H);
+      mediump float anisoStreak = exp2(-(TdH * TdH) * mix(10.0, 42.0, uGlossiness)) * uMetalAnisotropy * 0.42;
+
+      mediump vec3 directSpec = ((D * Vis) + anisoStreak) * F * (1.32 * uSpecularIntensity) * clNdotL;
+      mediump vec3 backSpec = mmdGGX(backNdotH, max(0.09, effRough * 1.15)) * F * (0.34 * uSpecularIntensity) * backNdotL;
 
       mediump vec3 refl = reflect(-V, N);
-      mediump float horizon = smoothstep(-0.25, 0.80, refl.y);
-      mediump float studioBand = smoothstep(0.15, 0.65, abs(refl.x));
-      mediump vec3 studioEnv = mix(vec3(0.20, 0.24, 0.33), vec3(1.12, 1.04, 0.96), horizon) + vec3(0.16, 0.18, 0.22) * studioBand * horizon;
-      mediump vec3 metalTint = mix(vec3(1.0), albedo * 1.16, uMetallic * 0.78);
-      mediump vec3 pbrMix = albedo * (0.26 + 0.88 * studioWrap) * mix(vec3(1.0), studioEnv, 0.32 + uMetallic * 0.45);
+      mediump vec3 rawStudioEnv = mmdStudioEnv(refl, effRough);
+      mediump vec3 chromeEnv = mix(rawStudioEnv * 0.85, max(vec3(0.02), (rawStudioEnv - 0.16) * (1.0 + uMetalChromeDepth * 0.75) + 0.16), 0.68);
+      mediump vec3 fresnelIBL = mmdFresnel(NdotV, F0);
+      mediump float cav = mmdCavityAO(N, NdotV, uAoStrength * (0.75 + 0.35 * clarMix));
+
+      mediump vec3 kD = (vec3(1.0) - F) * (1.0 - metal * 0.78);
+      mediump vec3 studioFill = mix(vec3(0.09, 0.11, 0.145), vec3(0.20, 0.225, 0.27), vHemiMix);
+      mediump vec3 baseLit = kD * sharpAlbedo * (studioFill + uKeyLightColor * shadowCurve * 0.86) * cav;
+      mediump vec3 metalEnvTerm = chromeEnv * fresnelIBL * (0.38 + uGlossiness * 0.46 + metal * 0.36) * cav;
+
       mediump float invNV = 1.0 - NdotV;
-      mediump float fresnel = invNV * invNV * invNV;
-      mediump vec3 rim = metalTint * fresnel * (0.24 + uRimIntensity * 0.78);
-      mediump vec3 col = pbrMix + metalTint * (spec + backSpec) + rim;
+      mediump vec3 crispRim = mix(vec3(0.76, 0.90, 1.0), sharpAlbedo, metal * 0.5) * (invNV * invNV * invNV) * uRimIntensity * (0.32 + 0.22 * uDlssClarity);
+
+      mediump vec3 col = baseLit + uKeyLightColor * directSpec + vec3(0.84, 0.92, 1.0) * backSpec + metalEnvTerm + crispRim;
+      mediump float cl = mix(1.0, 1.18, clarMix);
+      col = max(col * 0.45, (col - 0.12) * cl + 0.12) * uExposure;
     `;
   }
 
-  if (shaderId === 'toon') {
-    return `
-      mediump float steps = max(2.0, floor(uToonSteps + 0.5));
-      mediump float lit = clamp(max(NdotL * 0.5 + 0.5, 0.26 + backNdotL * 0.48), 0.0, 1.0);
-      mediump float scaled = lit * steps;
-      mediump float bandIdx = floor(scaled);
-      mediump float frac = scaled - bandIdx;
-      mediump float soft = clamp(uToonSoftness, 0.015, 0.25);
-      mediump float celT = (bandIdx + smoothstep(0.5 - soft, 0.5 + soft, frac)) / steps;
-
-      mediump vec3 shadowTint = mix(vec3(0.38, 0.36, 0.50), vec3(0.50, 0.35, 0.37), clamp(uShadowDepth - 0.7, 0.0, 1.0));
-      mediump vec3 shadowCol = albedo * shadowTint * clamp(1.38 - uShadowDepth * 0.34, 0.58, 1.1);
-      mediump vec3 litCol = albedo * 0.88 * uKeyLightColor;
-      mediump vec3 col = mix(shadowCol, litCol, celT);
-
-      mediump float specThresh = 0.88 - uGlossiness * 0.24;
-      mediump float celSpec = smoothstep(specThresh - 0.04, specThresh + 0.04, NdotH) * smoothstep(0.05, 0.35, NdotL);
-      mediump float celBackSpec = smoothstep(specThresh - 0.02, specThresh + 0.05, backNdotH) * smoothstep(0.2, 0.6, backNdotL) * 0.55;
-      col += albedo * (celSpec + celBackSpec) * 0.26 * uSpecularIntensity;
-
-      mediump float celRim = smoothstep(0.58, 0.68, 1.0 - NdotV) * smoothstep(-0.6, 0.4, max(NdotL, backNdotL * 0.85));
-      col += albedo * 0.32 * celRim * uRimIntensity;
-    `;
-  }
-
-  if (shaderId === 'simple_anime') {
-    return `
-      mediump float animeWrap = clamp(max((NdotL + 0.36) * 0.7353, backNdotL * 0.52), 0.0, 1.0);
-      mediump float bandLift = smoothstep(0.22, 0.52, animeWrap);
-      mediump vec3 warmShadow = mix(vec3(0.36, 0.34, 0.45), vec3(0.54, 0.42, 0.45), clamp(uAnimeWarmth * 0.65, 0.0, 1.0));
-      mediump vec3 animeBase = mix(albedo * warmShadow, albedo * 0.86 * uKeyLightColor, bandLift);
-
-      mediump vec3 hemiLift = mix(vec3(0.05, 0.048, 0.065), vec3(0.10, 0.09, 0.095), vHemiMix) * uAnimeWarmth;
-      mediump vec3 rawT = cross(N, vec3(0.0, 1.0, 0.001));
-      mediump vec3 T = length(rawT) > 1e-5 ? normalize(rawT) : vec3(1.0, 0.0, 0.0);
-      mediump float TdotH = dot(T, H);
-      mediump float sinTHSq = max(0.0, 1.0 - TdotH * TdotH);
-      mediump float s4 = sinTHSq * sinTHSq;
-      mediump float s8 = s4 * s4;
-      mediump float aniso = mix(s8, s8 * s8, clamp(uGlossiness, 0.0, 1.0));
-      mediump float ndh2 = NdotH * NdotH;
-      mediump float bndh2 = backNdotH * backNdotH;
-      mediump float softSpec = smoothstep(0.45, 0.85, aniso) * (ndh2 * ndh2 * ndh2 + bndh2 * bndh2 * bndh2 * 0.45) * 0.24 * uAnimeHairSpec * uSpecularIntensity;
-      mediump float invNV = 1.0 - NdotV;
-      mediump vec3 animeRim = vec3(1.0, 0.90, 0.92) * (invNV * invNV * invNV) * uRimIntensity * 0.34;
-
-      mediump vec3 col = animeBase + albedo * hemiLift + vec3(1.0, 0.97, 0.95) * softSpec + animeRim;
-    `;
-  }
-
-  // Default: DLSS5 Shader (FP16 fast clarity without dFdx/dFdy quad-thread stalls or pow)
+  // Blender Wet & Sugarcoat Shader (4K Droplets + Crystal Sugarcoat Sparkle + Translucent See-Through Depth)
   return `
-    mediump float lumaAl = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-    mediump float edgePunch = clamp((1.0 - NdotV) * 0.32 * uDlssSharpness, 0.0, 0.26);
-    mediump vec3 sharpAlbedo = max(vec3(0.0), albedo * (1.0 + edgePunch * 0.65) + (albedo - vec3(lumaAl)) * (0.20 * uDlssSharpness));
+    mediump float clNdotL = max(NdotL, 0.0);
+    mediump float coatStrength = clamp(uClearcoat, 0.0, 1.8);
+    mediump float cav = mmdCavityAO(N, NdotV, uAoStrength);
 
-    mediump float wrapDiff = clamp(max((NdotL + 0.18) * 0.84745, backNdotL * 0.54), 0.0, 1.0);
-    mediump float clarMix = clamp(uDlssClarity * 0.65, 0.0, 1.0);
-    mediump float shadowCurve = mix(wrapDiff, wrapDiff * wrapDiff, 0.32 * clarMix);
+    // Tangent-space frame built without dFdx/dFdy quad stalls (mobile GPU safe)
+    mediump vec3 refAxisW = abs(N.y) < 0.94 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    mediump vec3 Tdrop = normalize(cross(refAxisW, N));
+    mediump vec3 Bdrop = normalize(cross(N, Tdrop));
 
-    mediump float termArg = (NdotL + 0.04) * 2.8;
-    mediump float termGlow = exp2(-termArg * termArg * 1.442695) * (1.0 - NdotV * 0.3);
-    mediump vec3 sssTint = vec3(0.90, 0.26, 0.16) * termGlow * uDlssSkinGlow * 0.24;
-    mediump vec3 studioFill = mix(vec3(0.10, 0.115, 0.145), vec3(0.20, 0.22, 0.26), vHemiMix);
+    // Sample 4K Seamless Droplet & Crystal Sugarcoat Map (3 mipmapped lookups total)
+    mediump vec2 dropUv = vMmdUv * (4.2 * max(0.25, uRainDropletDensity)) + vec2(0.0, uTime * 0.042 * uRainSlideSpeed);
+    mediump vec3 dropTexC = texture2D(uWetSugarTex, dropUv).rgb;
+    mediump float dropTexU = texture2D(uWetSugarTex, dropUv + vec2(0.0075, 0.0)).r;
+    mediump float dropTexV = texture2D(uWetSugarTex, dropUv + vec2(0.0, 0.0075)).r;
 
-    mediump float specSharp = mmdGGX(NdotH, max(0.065, rough * 0.60)) * 0.034;
-    mediump float nh4 = NdotH * NdotH * NdotH * NdotH;
-    mediump float nh16 = nh4 * nh4 * nh4 * nh4;
-    mediump float specSheen = nh16 * (NdotH * NdotH) * 0.075;
-    mediump float dlssSpec = (specSharp + specSheen) * uSpecularIntensity * smoothstep(-0.10, 0.3, NdotL);
-    mediump float dlssBackSpec = mmdGGX(backNdotH, max(0.10, rough * 0.72)) * 0.024 * uSpecularIntensity * backNdotL;
+    mediump float dropMask = smoothstep(0.22, 0.64, dropTexC.r);
+    mediump float crystalMask = smoothstep(0.54, 0.92, dropTexC.g);
+    mediump float dropBumpScale = 3.8 * uRainDropletSize * (0.35 + 0.65 * clamp(coatStrength, 0.0, 1.2));
+    mediump vec3 Ndrop = normalize(
+      N +
+      Tdrop * ((dropTexC.r - dropTexU) * dropBumpScale) +
+      Bdrop * ((dropTexC.r - dropTexV) * dropBumpScale)
+    );
 
-    mediump float cav = mmdCavityAO(N, NdotV, 0.85 + 0.35 * clarMix);
+    // Wet optical absorption (darkens dry cloth/skin subtly while keeping rich hue saturation)
+    mediump float albLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+    mediump vec3 richWetAlbedo = max(vec3(0.0), mix(vec3(albLuma), albedo, 1.0 + 0.16 * clamp(coatStrength, 0.0, 1.2)));
+    mediump float absFactor = 1.0 - clamp(uWetAbsorption, 0.0, 0.85) * 0.42 * (0.45 + 0.55 * dropMask);
+    mediump vec3 underAlbedo = richWetAlbedo * absFactor;
+
+    // Translucent see-through depth & inner subsurface light glow beneath the water film
+    mediump float wrapSee = clamp((dot(Ndrop, L) + 0.42) / 1.42, 0.0, 1.0);
+    mediump float btDot = clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0);
+    mediump float backTrans = (btDot * btDot) * (1.0 - NdotV * 0.45);
     mediump float invNV = 1.0 - NdotV;
-    mediump float fresnel = invNV * invNV * invNV;
-    mediump vec3 dlssRim = vec3(0.72, 0.88, 1.0) * fresnel * uRimIntensity * (0.30 + 0.20 * uDlssClarity);
+    mediump float glassDepthGlow = (invNV * invNV) * 0.55 + backTrans * 0.72;
+    mediump vec3 seeThroughTint = mix(underAlbedo, vec3(0.84, 0.96, 1.0), 0.28);
+    mediump vec3 sssWarmTint = mix(vec3(1.0, 0.48, 0.42), vec3(0.68, 0.94, 1.0), 0.35);
+    mediump vec3 translucentLayer =
+      seeThroughTint * glassDepthGlow * (0.44 * uWetSeeThrough) +
+      underAlbedo * sssWarmTint * (wrapSee * 0.34 + backTrans * 0.42) * uSssStrength;
 
-    mediump vec3 col = sharpAlbedo * (studioFill + uKeyLightColor * shadowCurve * 0.82 + sssTint) * cav;
-    col += uKeyLightColor * dlssSpec + vec3(0.84, 0.92, 1.0) * dlssBackSpec + dlssRim;
-    mediump float cl = mix(1.0, 1.18, clarMix);
-    col = max(col * 0.45, (col - 0.12) * cl + 0.12) * uExposure;
+    mediump vec3 baseIrradiance = mix(vec3(0.11, 0.125, 0.165), vec3(0.24, 0.26, 0.31), vHemiMix);
+    mediump vec3 backLightTint = vec3(0.80, 0.92, 1.0);
+    mediump vec3 baseDiff = underAlbedo * (clNdotL * 0.78 * uKeyLightColor + backNdotL * 0.42 * backLightTint + baseIrradiance) * cav + translucentLayer;
+
+    // Optical IOR (1.33 water -> 1.55 crystal sugar) dielectric clearcoat layer + water droplet refraction glints
+    mediump float iorTerm = (uWetRefractionIor - 1.0) / (uWetRefractionIor + 1.0);
+    mediump float coatF0 = clamp(iorTerm * iorTerm * 1.4, 0.015, 0.095);
+    mediump float dropNdV = clamp(dot(Ndrop, V), 0.001, 1.0);
+    mediump float dropNdH = max(dot(Ndrop, H), 0.0);
+    mediump float dropNdL = max(dot(Ndrop, L), 0.0);
+    mediump float coatRough = clamp(uSugarcoatRoughness + (1.0 - uGlossiness) * 0.04, 0.02, 0.48);
+
+    mediump float Fcoat = mmdFresnel(max(dot(V, H), 0.0), vec3(coatF0)).r * coatStrength;
+    mediump float Dcoat = mmdGGX(dropNdH, coatRough);
+    mediump float VisCoat = mmdVisSmith(dropNdL, dropNdV, coatRough);
+    mediump float liquidSheetSpec = Dcoat * VisCoat * Fcoat * (1.36 * uSpecularIntensity) * smoothstep(-0.1, 0.25, dot(Ndrop, L));
+
+    // Individual beaded rain particle sparkle + diamond micro-sugarcoat iridescence
+    mediump float beadCoreSpec = mmdGGX(dropNdH, max(0.018, coatRough * 0.42)) * (0.28 + dropMask * 0.95) * (0.45 * uSpecularIntensity * max(0.3, uRainDropletSize));
+    mediump float sugarSparkleLobe = mmdGGX(dropNdH, 0.028) * crystalMask * uSugarcoatSparkle * 0.24;
+    mediump vec3 prismIridescence = mix(vec3(0.82, 0.96, 1.0), vec3(1.0, 0.88, 0.98), fract(dropTexC.b * 3.7 + dropNdV * 2.0));
+    mediump vec3 sugarSpecCol = prismIridescence * sugarSparkleLobe * (0.45 + 0.55 * dropNdL + backNdotL * 0.35);
+
+    mediump float backCoatSpec = mmdGGX(max(dot(Ndrop, Hback), 0.0), max(0.06, coatRough * 1.35)) * Fcoat * (0.42 * uSpecularIntensity) * backNdotL;
+    mediump vec3 refl = reflect(-V, Ndrop);
+    mediump vec3 coatEnv = mmdStudioEnv(refl, coatRough);
+    mediump float Fview = mmdFresnel(dropNdV, vec3(coatF0)).r * coatStrength;
+    mediump vec3 coatRefl = coatEnv * Fview * (0.58 + 0.36 * uWetSeeThrough);
+
+    mediump float glassRimCurve = invNV * invNV * invNV;
+    mediump vec3 wetGlassRim = mix(vec3(0.76, 0.94, 1.0), uKeyLightColor, 0.32) * glassRimCurve * (uRimIntensity * 0.36 + uWetEdgeFresnel * 0.32) * (0.55 + 0.45 * coatStrength);
+
+    mediump vec3 wetTransBase = baseDiff * (1.0 - Fview * 0.46) + baseDiff * underAlbedo * (0.14 * uWetSeeThrough);
+    mediump vec3 col = (wetTransBase + uKeyLightColor * (liquidSheetSpec + beadCoreSpec) + backLightTint * backCoatSpec + sugarSpecCol + coatRefl + wetGlassRim) * uExposure;
   `;
+}
+
+function buildAdvancedLayersCode(
+  complexity: 'minimal' | 'standard' | 'full',
+  skinOn: boolean,
+  wetOn: boolean,
+  hairOn: boolean,
+  toonOn: boolean,
+  pointOn: boolean,
+  spotOn: boolean,
+  hdrOn: boolean,
+  rimOn: boolean
+): string {
+  const isMinimal = complexity === 'minimal';
+  const isFull = complexity === 'full';
+  const needTangentFrame = hairOn || wetOn || (skinOn && isFull);
+
+  return `
+    // --- Role & Per-Material Override Resolution ---
+    mediump float mRole = uMatRole; // 0=cloth, 1=skin, 2=face, 3=hair, 4=eye, 5=metal, 6=accessory
+    mediump float isSkinRole = (mRole > 0.5 && mRole < 2.5) ? 1.0 : 0.0;
+    mediump float isFaceRole = (mRole > 1.5 && mRole < 2.5) ? 1.0 : 0.0;
+    mediump float isHairRole = (mRole > 2.5 && mRole < 3.5) ? 1.0 : 0.0;
+    mediump float isEyeRole  = (mRole > 3.5 && mRole < 4.5) ? 1.0 : 0.0;
+    mediump float isMetalRole = (mRole > 4.5 && mRole < 5.5) ? 1.0 : 0.0;
+
+    mediump float ovEn = step(0.5, uMatOverrideA.x);
+    mediump float ovRough = (ovEn > 0.5 && uMatOverrideA.y >= 0.0) ? uMatOverrideA.y : -1.0;
+    mediump float ovSpec = mix(1.0, uMatOverrideA.z, ovEn);
+    mediump float ovCoat = mix(1.0, uMatOverrideA.w, ovEn);
+    mediump float ovSss = mix(1.0, uMatOverrideB.x, ovEn);
+    mediump float ovHair = mix(1.0, uMatOverrideB.y, ovEn);
+    mediump float ovWet = mix(1.0, uMatOverrideB.z, ovEn);
+    mediump float ovToon = mix(1.0, uMatOverrideB.w, ovEn);
+    mediump float ovRim = mix(1.0, uMatOverrideC.x, ovEn);
+    mediump float ovNormal = mix(1.0, uMatOverrideC.y, ovEn);
+
+    ${needTangentFrame ? `
+    mediump vec3 refAxis = abs(N.y) < 0.94 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    mediump vec3 Tbase = normalize(cross(refAxis, N));
+    mediump vec3 Bbase = normalize(cross(N, Tbase));
+    ` : ''}
+    mediump float specAA = clamp(uSpecAntialias, 0.0, 1.5) * 0.04 * (1.0 - NdotV);
+
+    // Contact shadow & crevice AO
+    mediump float footProximity = 1.0 - smoothstep(0.0, 0.36, max(0.0, vWorldY));
+    mediump float contactAO = 1.0 - footProximity * clamp(uContactShadowStrength, 0.0, 1.5) * 0.24 * (1.0 - vHemiMix * 0.5);
+    mediump float advCav = mmdCavityAO(N, NdotV, uAdvAoStrength) * contactAO;
+
+    // Multi-Light Rig Contribution (only active lights are compiled into the variant!)
+    mediump vec3 extraLights = albedo * uFillLightColor * max(dot(N, uFillLightDirView), 0.0) * 0.42;
+    mediump float hdrEnvGain = ${hdrOn ? '1.0 + clamp(uHdrEnvIntensity, 0.0, 2.5) * 0.48' : '1.0'};
+
+    ${pointOn && !isMinimal ? `
+    mediump vec3 toPt = uPointLightPosView - vViewPosition;
+    mediump float ptDist = length(toPt);
+    mediump vec3 Lpt = toPt / max(0.001, ptDist);
+    mediump float ptAtt = clamp(1.0 - ptDist / max(0.5, uPointLightRadius), 0.0, 1.0);
+    ptAtt *= ptAtt;
+    mediump float ptNdL = max(dot(N, Lpt), 0.0);
+    mediump vec3 Hpt = normalize(Lpt + V);
+    mediump float ptSpec = mmdGGX(max(dot(N, Hpt), 0.0), max(0.12, rough)) * 0.14 * ptNdL * ovSpec;
+    extraLights += (albedo * ptNdL * 0.55 + vec3(ptSpec)) * uPointLightColor * ptAtt;
+    ` : ''}
+
+    ${spotOn && !isMinimal ? `
+    mediump vec3 toSp = uSpotLightPosView - vViewPosition;
+    mediump float spDist = length(toSp);
+    mediump vec3 Lsp = toSp / max(0.001, spDist);
+    mediump float theta = dot(-Lsp, uSpotLightDirView);
+    mediump float cone = clamp((theta - uSpotLightParams.x) / max(0.001, uSpotLightParams.y - uSpotLightParams.x), 0.0, 1.0);
+    mediump float spNdL = max(dot(N, Lsp), 0.0);
+    mediump vec3 Hsp = normalize(Lsp + V);
+    mediump float spSpec = mmdGGX(max(dot(N, Hsp), 0.0), max(0.12, rough)) * 0.16 * spNdL * ovSpec;
+    mediump float spAtt = 1.0 / (1.0 + 0.09 * spDist * spDist);
+    extraLights += (albedo * spNdL * 0.60 + vec3(spSpec)) * uSpotLightColor * cone * spAtt;
+    ` : ''}
+
+    col = col * advCav + extraLights * advCav;
+    ${hdrOn ? `
+    if (uHdrEnvIntensity > 0.01) {
+      mediump vec3 hdrEnvSample = mmdStudioEnv(reflect(-V, N), max(0.08, rough));
+      mediump float envFres = mmdFresnel(NdotV, vec3(isMetalRole > 0.5 ? 0.45 : 0.04)).r;
+      col += hdrEnvSample * envFres * (0.14 * uHdrEnvIntensity * (0.6 + isMetalRole * 0.8)) * advCav;
+    }
+    ` : ''}
+
+    ${rimOn ? `
+    mediump float rimMask = exp2(log2(max(0.001, 1.0 - NdotV)) * clamp(uRimLightWidth, 1.2, 6.0));
+    col += uRimLightColor * rimMask * (0.28 * ovRim * (1.0 - isEyeRole * 0.75));
+    ` : ''}
+
+    // --- 1. ADVANCED SKIN SHADER (Compiled ONLY for skin/face or overridden slots) ---
+    ${skinOn && !isMinimal ? `
+    mediump float skinWeight = clamp(isSkinRole * ovSss + (ovEn > 0.5 && isSkinRole < 0.5 ? (ovSss - 1.0) * 0.5 : 0.0), 0.0, 2.0);
+    if (skinWeight > 0.01) {
+      mediump vec3 Nskin = N;
+      ${isFull ? `
+      mediump float microDet = uSkinParamsC.z * ovNormal;
+      if (microDet > 0.01) {
+        mediump vec2 poreUv = vMmdUv * uSkinParamsC.w;
+        mediump float pC = texture2D(uMicroDetailTex, poreUv).r;
+        mediump float pU = texture2D(uMicroDetailTex, poreUv + vec2(0.06, 0.0)).r;
+        mediump float pV = texture2D(uMicroDetailTex, poreUv + vec2(0.0, 0.06)).r;
+        mediump vec3 porePerturb = (Tbase * (pC - pU) + Bbase * (pC - pV)) * (microDet * 0.45);
+        Nskin = normalize(N + porePerturb);
+      }
+      ` : ''}
+      mediump float skinNdL = dot(Nskin, L);
+      mediump float wrapAmt = clamp(uSkinParamsA.w * 0.45, 0.05, 0.75);
+      mediump float wrapNdL = clamp((skinNdL + wrapAmt) / (1.0 + wrapAmt), 0.0, 1.0);
+      mediump float backWrap = clamp((dot(Nskin, Lback) + wrapAmt * 0.7) / (1.0 + wrapAmt * 0.7), 0.0, 1.0);
+      mediump float softLit = max(wrapNdL, backWrap * 0.52);
+
+      mediump float sssWidth = max(0.08, uSkinParamsA.z * 0.55);
+      mediump float sssArg = (skinNdL + 0.08) / sssWidth;
+      mediump float sssBand = exp2(-(sssArg * sssArg) * 1.442695);
+      mediump float btRaw = clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0);
+      mediump float backTranslucency = (btRaw * btRaw) * (1.0 - NdotV * 0.65);
+      mediump vec3 sssGlow = albedo * uSkinSssTint * (sssBand * 0.48 + backTranslucency * 0.28) * uSkinParamsA.y * (1.0 + isFaceRole * uSkinParamsD.x * 0.35);
+
+      mediump float skinRough = clamp((ovRough >= 0.0 ? ovRough : uSkinParamsB.x) + specAA, 0.08, 0.95);
+      mediump float skinNdH = max(dot(Nskin, H), 0.0);
+      mediump float Fskin = mmdFresnel(max(dot(V, H), 0.0), vec3(0.028)).r;
+      mediump float Dskin = mmdGGX(skinNdH, skinRough);
+      mediump float visSkin = ${isFull ? 'mmdVisSmith(max(skinNdL, 0.0), NdotV, skinRough)' : '0.32'};
+      mediump float skinSpec = Dskin * visSkin * Fskin * uSkinParamsB.y * uSkinParamsB.z * ovSpec * smoothstep(-0.15, 0.35, skinNdL);
+      mediump float snh2 = skinNdH * skinNdH;
+      mediump float snh4 = snh2 * snh2;
+      mediump float softSheen = (snh4 * snh4 * snh2) * 0.045 * uSkinParamsC.y * ovSpec * wrapNdL;
+      mediump float skinFres = exp2(log2(max(0.001, 1.0 - NdotV)) * uSkinParamsC.x) * uSkinParamsB.w * 0.24 * ovRim;
+
+      mediump vec3 skinAmbient = mix(vec3(0.18, 0.14, 0.16), vec3(0.28, 0.24, 0.25), vHemiMix);
+      mediump vec3 skinShaded = albedo * (skinAmbient + uKeyLightColor * softLit * 0.86) * advCav + sssGlow;
+      skinShaded += uKeyLightColor * (skinSpec + softSheen) + mix(albedo, uSkinSssTint, 0.45) * skinFres + extraLights * 0.65;
+      col = mix(col, skinShaded * mix(1.0, hdrEnvGain, 0.25), clamp(skinWeight, 0.0, 1.0) * (isFaceRole > 0.5 ? 0.72 : 0.86));
+    }
+    ` : ''}
+
+    // --- 2. ADVANCED HAIR SHADER (Compiled ONLY for hair or overridden slots; zero sqrt/pow!) ---
+    ${hairOn && !isMinimal ? `
+    mediump float hairWeight = clamp(isHairRole * ovHair + (ovEn > 0.5 && isHairRole < 0.5 ? (ovHair - 1.0) * 0.5 : 0.0), 0.0, 2.0);
+    if (hairWeight > 0.01) {
+      mediump vec3 Nstrand = N;
+      mediump float strandJitter = 0.0;
+      if (uHairParamsC.w * ovNormal > 0.01) {
+        mediump vec2 strandUv = vec2(vMmdUv.x * uHairStrandFreq, vMmdUv.y * 4.0);
+        mediump float strandSample = texture2D(uMicroDetailTex, strandUv).g - 0.5;
+        strandJitter = strandSample * 0.26 * uHairParamsC.w * ovNormal;
+        Nstrand = normalize(N + Tbase * (strandSample * 0.34 * uHairParamsC.w * ovNormal));
+      }
+
+      mediump float pRough = clamp((ovRough >= 0.0 ? ovRough : uHairParamsA.z) + specAA, 0.05, 0.85);
+      mediump float pExp = mix(96.0, 10.0, pRough);
+
+      mediump vec3 T1 = normalize(Bbase + Nstrand * (uHairParamsB.x + strandJitter));
+      mediump float TdH1 = dot(T1, H);
+      mediump float primaryLobe = exp2(-(TdH1 * TdH1) * (pExp * 0.7213475)) * uHairParamsA.w * uHairParamsA.y * ovSpec;
+
+      mediump vec3 T2 = normalize(Bbase + Nstrand * (uHairParamsB.z - strandJitter * 0.7));
+      mediump float TdH2 = dot(T2, H);
+      mediump float secondaryLobe = exp2(-(TdH2 * TdH2) * max(4.5, pExp * 0.303)) * uHairParamsB.y * uHairParamsA.y * ovSpec;
+      mediump vec3 secTint = mix(vec3(1.0), normalize(max(albedo, vec3(0.08))) * 1.35, uHairParamsB.w);
+
+      mediump float hairShadowMask = smoothstep(-0.25, 0.35, dot(Nstrand, L));
+      mediump float hairBack = smoothstep(0.15, 0.75, backNdotL) * 0.35;
+      mediump float trBase = clamp(dot(V, -L) * 0.5 + 0.5, 0.0, 1.0);
+      mediump float trans = (trBase * trBase) * (1.0 - NdotV * 0.45) * uHairParamsC.z;
+      mediump float hairRim = exp2(log2(max(0.001, 1.0 - NdotV)) * uHairParamsC.y) * uHairParamsC.x * 0.34 * ovRim;
+
+      mediump vec3 hairSpecCol = (uKeyLightColor * primaryLobe * (hairShadowMask + hairBack) + secTint * secondaryLobe * 0.65) * 0.42;
+      mediump vec3 hairAdd = hairSpecCol + albedo * uKeyLightColor * trans * 0.38 + mix(uKeyLightColor, albedo, 0.35) * hairRim;
+      col += hairAdd * hairWeight;
+    }
+    ` : ''}
+
+    // --- 3. ADVANCED ANIME TOON & HYBRID RENDERING ---
+    ${toonOn && !isMinimal ? `
+    mediump float toonWeight = clamp(ovToon * (1.0 - isEyeRole * 0.55), 0.0, 1.5);
+    if (toonWeight > 0.01) {
+      mediump float rawLit = max(dot(N, L), dot(N, Lback) * 0.45) * 0.5 + 0.5 + uToonParamsB.x;
+      mediump float tLit = clamp(rawLit, 0.0, 1.0);
+      mediump float bands = max(2.0, floor(uToonParamsA.z + 0.5));
+      mediump float feather = clamp(uToonParamsA.w, 0.01, 0.45);
+
+      mediump float toonFactor = tLit;
+      if (uToonParamsA.y > 0.5 && uToonParamsA.y < 1.5) {
+        mediump float sc = tLit * bands;
+        mediump float bi = floor(sc);
+        toonFactor = (bi + smoothstep(0.5 - feather, 0.5 + feather, sc - bi)) / bands;
+      } else if (uToonParamsA.y >= 1.5) {
+        mediump float sc = tLit * bands;
+        mediump float bi = floor(sc);
+        mediump float wCel = (bi + smoothstep(0.25, 0.85, sc - bi)) / bands;
+        toonFactor = mix(smoothstep(0.18, 0.82, tLit), wCel, 0.65);
+      } else {
+        toonFactor = smoothstep(0.32 - feather, 0.68 + feather, tLit);
+      }
+
+      mediump vec3 tShadowBase = mix(uToonShadowTint, uToonShadowTint * vec3(1.12, 0.96, 0.92), clamp(uToonParamsB.z * 0.5, 0.0, 1.0));
+      mediump vec3 toonShadowCol = albedo * mix(vec3(1.0), tShadowBase, clamp(uToonParamsB.y * 1.45, 0.08, 0.92));
+      mediump vec3 toonLitCol = albedo * uKeyLightColor * (0.94 + 0.10 * uToonParamsB.z);
+      mediump vec3 toonCol = mix(toonShadowCol, toonLitCol, toonFactor);
+
+      mediump float celRimCurve = exp2(log2(max(0.001, 1.0 - NdotV)) * (uToonParamsC.x * 0.5));
+      mediump float celRimMask = smoothstep(uToonParamsC.y - 0.08, uToonParamsC.y + 0.10, celRimCurve);
+      toonCol += mix(albedo, uKeyLightColor, 0.55) * celRimMask * (uToonParamsB.w * 0.28 * ovRim) * smoothstep(-0.35, 0.45, NdotL);
+      toonCol += extraLights * 0.45;
+
+      mediump float pbrBlend = clamp(uToonParamsC.z, 0.0, 1.0);
+      mediump vec3 hybridOut = mix(toonCol, mix(toonCol, col, 0.58), pbrBlend);
+      col = mix(col, hybridOut, clamp(toonWeight, 0.0, 1.0));
+    }
+    ` : ''}
+
+    // --- 4. WET SKIN & DIELECTRIC CLEARCOAT LAYER ---
+    ${wetOn ? `
+    mediump float wetBaseWeight = isSkinRole > 0.5 ? 1.0 : (isEyeRole > 0.5 ? 0.08 : clamp(uWetParamsC.w, 0.0, 1.0));
+    mediump float wetWeight = wetBaseWeight * ovWet * ovCoat;
+    if (wetWeight > 0.01) {
+      mediump float maskVal = 1.0;
+      mediump float maskMode = uWetParamsB.y;
+      mediump bool needMicroSample = (maskMode >= 1.5 && maskMode < 2.5) || (uWetParamsC.x * ovNormal > 0.01);
+      mediump vec4 microTex = needMicroSample ? texture2D(uMicroDetailTex, vec2(vMmdUv.x * 10.0, vMmdUv.y * 14.0)) : vec4(0.5);
+      if (maskMode > 0.5 && maskMode < 1.5) {
+        maskVal = smoothstep(0.32, 0.84, vNormHeight);
+      } else if (maskMode >= 1.5 && maskMode < 2.5) {
+        mediump float streakNoise = microTex.b * 0.72 + microTex.g * 0.28;
+        maskVal = smoothstep(0.28, 0.80, vNormHeight * 0.55 + streakNoise * 0.65);
+      } else if (maskMode >= 2.5) {
+        mediump float cArg = (vNormHeight - 0.78) * 4.5;
+        mediump float collarBand = exp2(-(cArg * cArg) * 1.442695);
+        maskVal = clamp(collarBand + smoothstep(0.84, 0.96, vNormHeight) * 0.5, 0.0, 1.0);
+      }
+      mediump float maskCont = max(0.1, uWetParamsB.w);
+      mediump float wetMask = clamp((maskVal - uWetParamsB.z) * (1.0 + maskCont * 1.4), 0.0, 1.0) * wetWeight;
+
+      if (wetMask > 0.01) {
+        mediump vec3 Nwet = N;
+        if (uWetParamsC.x * ovNormal > 0.01) {
+          mediump float dSlope = (microTex.a - 0.5) * microTex.b;
+          Nwet = normalize(N + Tbase * (dSlope * 0.42 * uWetParamsC.x * ovNormal) + Bbase * ((microTex.b - 0.25) * 0.22 * uWetParamsC.x));
+        }
+
+        mediump float wLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        mediump vec3 satRestored = max(vec3(0.0), mix(vec3(wLuma), col, uWetParamsC.y));
+        mediump float dampFactor = 1.0 - clamp(uWetParamsC.z, 0.0, 0.35) * wetMask * 0.55;
+        col = satRestored * dampFactor;
+
+        mediump float coatRough = clamp(uWetParamsA.z + specAA, 0.02, 0.65);
+        mediump float wetNdV = clamp(dot(Nwet, V), 0.001, 1.0);
+        mediump float wetNdH = max(dot(Nwet, H), 0.0);
+        mediump float Fwet = mmdFresnel(max(dot(V, H), 0.0), vec3(0.036)).r * uWetParamsA.y;
+        mediump float Dwet = mmdGGX(wetNdH, coatRough);
+        mediump float coatVis = ${isFull ? 'mmdVisSmith(max(dot(Nwet, L), 0.0), wetNdV, coatRough)' : '0.32'};
+        mediump float coatDirect = Dwet * coatVis * Fwet * (1.15 * uWetParamsA.w * ovSpec) * smoothstep(-0.08, 0.32, dot(Nwet, L));
+        mediump float coatBack = mmdGGX(max(dot(Nwet, Hback), 0.0), max(0.07, coatRough * 1.4)) * Fwet * (0.28 * uWetParamsA.w * ovSpec) * backNdotL;
+
+        mediump vec3 wetEnv = mmdStudioEnv(reflect(-V, Nwet), coatRough);
+        mediump float viewFres = mmdFresnel(wetNdV, vec3(0.032)).r * uWetParamsB.x * uWetParamsA.y;
+        col += (uKeyLightColor * coatDirect + vec3(0.86, 0.94, 1.0) * coatBack + wetEnv * viewFres * 0.42) * wetMask;
+      }
+    }
+    ` : ''}
+  `;
+}
+
+export function createCharacterMaterialLocalUniforms(
+  role: MaterialRole = 'cloth',
+  meta?: PMXMaterialMeta,
+  sphereMap?: THREE.Texture | null
+): CharacterMaterialLocalUniforms {
+  const spMode = sphereMap && meta && (meta.sphereMode === 1 || meta.sphereMode === 2) ? meta.sphereMode : 0;
+  return {
+    uMatRole: { value: materialRoleToIndex(role) },
+    uMatOverrideA: { value: new THREE.Vector4(0, -1, 1, 1) },
+    uMatOverrideB: { value: new THREE.Vector4(1, 1, 1, 1) },
+    uMatOverrideC: {
+      value: new THREE.Vector4(
+        1,
+        1,
+        1,
+        meta ? Math.min(1.0, Math.max(0.0, meta.specularPower / 100)) : 0.0
+      ),
+    },
+    uMatSphereMap: { value: sphereMap || getSharedDummyWhiteTexture() },
+    uMatSphereMode: { value: spMode },
+    uMatDiffuseTint: {
+      value: meta
+        ? new THREE.Vector4(meta.diffuse[0], meta.diffuse[1], meta.diffuse[2], meta.diffuse[3])
+        : new THREE.Vector4(1, 1, 1, 1),
+    },
+  };
+}
+
+export function resolveAdvRoleKey(role: MaterialRole, overrideEnabled: boolean): 'sk' | 'hr' | 'ot' | 'custom' {
+  if (overrideEnabled) return 'custom';
+  if (role === 'skin' || role === 'face') return 'sk';
+  if (role === 'hair') return 'hr';
+  return 'ot';
+}
+
+export function configureCharacterMaterialMeta(
+  mat: THREE.Material,
+  role: MaterialRole,
+  meta?: PMXMaterialMeta,
+  sphereMap?: THREE.Texture | null
+): void {
+  mat.userData.materialRole = role;
+  const ovEn = Boolean((mat.userData.localUniforms as CharacterMaterialLocalUniforms | undefined)?.uMatOverrideA.value.x);
+  const nextRk = resolveAdvRoleKey(role, ovEn);
+  if (mat.userData.advRoleKey !== nextRk) {
+    mat.userData.advRoleKey = nextRk;
+    mat.needsUpdate = true;
+  }
+  if (meta) mat.userData.materialMeta = meta;
+  if (role === 'skin' || role === 'face') {
+    mat.userData.isBodySkin = true;
+  }
+  const existing = mat.userData.localUniforms as CharacterMaterialLocalUniforms | undefined;
+  const spMode = sphereMap && meta && (meta.sphereMode === 1 || meta.sphereMode === 2) ? meta.sphereMode : 0;
+  if (existing) {
+    existing.uMatRole.value = materialRoleToIndex(role);
+    existing.uMatSphereMap.value = sphereMap || getSharedDummyWhiteTexture();
+    existing.uMatSphereMode.value = spMode;
+    if (meta) {
+      existing.uMatDiffuseTint.value.set(meta.diffuse[0], meta.diffuse[1], meta.diffuse[2], meta.diffuse[3]);
+      existing.uMatOverrideC.value.w = Math.min(1.0, Math.max(0.0, meta.specularPower / 100));
+    }
+  } else {
+    mat.userData.localUniforms = createCharacterMaterialLocalUniforms(role, meta, sphereMap);
+  }
+}
+
+export function applyMaterialSlotOverrideToMaterial(
+  mat: THREE.Material,
+  override: MaterialSlotOverride
+): void {
+  mat.userData.materialRole = override.role;
+  const nextRk = resolveAdvRoleKey(override.role, override.overrideEnabled);
+  if (mat.userData.advRoleKey !== nextRk) {
+    mat.userData.advRoleKey = nextRk;
+    mat.needsUpdate = true;
+  }
+  let local = mat.userData.localUniforms as CharacterMaterialLocalUniforms | undefined;
+  if (!local) {
+    local = createCharacterMaterialLocalUniforms(override.role, mat.userData.materialMeta);
+    mat.userData.localUniforms = local;
+  }
+  local.uMatRole.value = materialRoleToIndex(override.role);
+  local.uMatOverrideA.value.set(
+    override.overrideEnabled ? 1.0 : 0.0,
+    override.roughnessOverride,
+    override.specularOverride,
+    override.clearcoatOverride
+  );
+  local.uMatOverrideB.value.set(
+    override.sssWeight,
+    override.hairAnisoWeight,
+    override.wetnessWeight,
+    override.toonWeight
+  );
+  local.uMatOverrideC.value.set(
+    override.rimWeight,
+    override.normalStrength,
+    override.outlineWeight,
+    local.uMatOverrideC.value.w
+  );
+}
+
+export function syncAdvancedShaderUniforms(
+  uniforms: JiggleShaderUniforms,
+  cfg: AdvancedRenderConfig
+): void {
+  const { skin, wetCoat, hair, toon, lighting, quality } = cfg;
+
+  uniforms.uSkinParamsA.value.set(
+    skin.enabled ? 1.0 : 0.0,
+    skin.sssStrength,
+    skin.sssRadius,
+    skin.softLightingWrap
+  );
+  uniforms.uSkinParamsB.value.set(
+    skin.skinRoughness,
+    skin.specularResponse,
+    skin.microfacetBrdfBoost,
+    skin.fresnelIntensity
+  );
+  uniforms.uSkinParamsC.value.set(
+    skin.fresnelPower,
+    skin.softHighlightGain,
+    skin.microdetailStrength,
+    skin.microdetailScale
+  );
+  uniforms.uSkinParamsD.value.set(skin.faceSoftnessBias, 0, 0, 0);
+  uniforms.uSkinSssTint.value.set(skin.sssTint);
+
+  const wetModeIdx =
+    wetCoat.wetnessMaskMode === 'upper_glow'
+      ? 1.0
+      : wetCoat.wetnessMaskMode === 'sweat_streaks'
+        ? 2.0
+        : wetCoat.wetnessMaskMode === 'collar_shoulders'
+          ? 3.0
+          : 0.0;
+  uniforms.uWetParamsA.value.set(
+    wetCoat.enabled ? 1.0 : 0.0,
+    wetCoat.clearcoatStrength,
+    wetCoat.clearcoatRoughness,
+    wetCoat.specularIntensity
+  );
+  uniforms.uWetParamsB.value.set(
+    wetCoat.fresnelReflections,
+    wetModeIdx,
+    wetCoat.wetMaskThreshold,
+    wetCoat.wetMaskContrast
+  );
+  uniforms.uWetParamsC.value.set(
+    wetCoat.dropletMicroRelief,
+    wetCoat.saturationPreserve,
+    wetCoat.albedoDarkenLimit,
+    wetCoat.wetClothingBleed
+  );
+
+  uniforms.uHairParamsA.value.set(
+    hair.enabled ? 1.0 : 0.0,
+    hair.anisotropyStrength,
+    hair.primaryRoughness,
+    hair.primarySpecular
+  );
+  uniforms.uHairParamsB.value.set(
+    hair.primaryHighlightShift,
+    hair.secondaryLobeIntensity,
+    hair.secondaryLobeShift,
+    hair.secondaryLobeTintMix
+  );
+  uniforms.uHairParamsC.value.set(
+    hair.fresnelRimIntensity,
+    hair.fresnelRimWidth,
+    hair.translucencyStrength,
+    hair.normalDetailStrength
+  );
+  uniforms.uHairStrandFreq.value = hair.strandFrequency;
+
+  const rampModeIdx =
+    toon.rampMode === 'pmx_sharp_cel' ? 1.0 : toon.rampMode === 'soft_watercolor' ? 2.0 : 0.0;
+  uniforms.uToonParamsA.value.set(
+    toon.enabled ? 1.0 : 0.0,
+    rampModeIdx,
+    toon.celBands,
+    toon.shadowTransitionSoftness
+  );
+  uniforms.uToonParamsB.value.set(
+    toon.shadowShiftBias,
+    toon.shadowDarkness,
+    toon.toonWarmth,
+    toon.rimIntensity
+  );
+  uniforms.uToonParamsC.value.set(
+    toon.rimWidth,
+    toon.rimThreshold,
+    toon.hybridPbrMix,
+    0.0
+  );
+  uniforms.uToonShadowTint.value.set(toon.shadowTint);
+
+  uniforms.uHdrEnvIntensity.value = lighting.hdrEnvEnabled ? lighting.hdrEnvIntensity : 0.0;
+  uniforms.uAdvAoStrength.value = lighting.ambientOcclusionStrength;
+  uniforms.uContactShadowStrength.value = lighting.contactShadowStrength;
+  uniforms.uSpecAntialias.value = quality.specularAntialiasing;
+  uniforms.uRimLightWidth.value = lighting.rimWidth;
+  uniforms.uRimLightColor.value
+    .set(lighting.rimColor)
+    .multiplyScalar(lighting.rimEnabled ? lighting.rimIntensity : 0.0);
+
+  uniforms.uOutlineParams.value.set(
+    toon.outlineWidth,
+    toon.outlineDistanceFade,
+    toon.outlineEnabled && quality.outlinePassEnabled ? 1.0 : 0.0,
+    0.0
+  );
+  uniforms.uOutlineColor.value.set(toon.outlineColor);
+}
+
+export function syncAdvancedMaterialVariants(
+  model: LoadedMMDModel,
+  cfg: AdvancedRenderConfig
+): void {
+  const cTier = cfg.quality.shaderComplexity;
+  const sk = cfg.skin.enabled && cTier !== 'minimal';
+  const wt = cfg.wetCoat.enabled;
+  const hr = cfg.hair.enabled && cTier !== 'minimal';
+  const tn = cfg.toon.enabled && cTier !== 'minimal';
+  const pt = cfg.lighting.pointEnabled && cfg.lighting.pointIntensity > 0.005 && cTier !== 'minimal';
+  const sp = cfg.lighting.spotEnabled && cfg.lighting.spotIntensity > 0.005 && cTier !== 'minimal';
+  const hd = cfg.lighting.hdrEnvEnabled && cfg.lighting.hdrEnvIntensity > 0.005;
+  const rm = cfg.lighting.rimEnabled && cfg.lighting.rimIntensity > 0.005;
+
+  model.originalMaterials.forEach((_, mat) => {
+    const std = mat as THREE.MeshStandardMaterial;
+    if (!std.isMeshStandardMaterial) return;
+    const role = (std.userData.materialRole as MaterialRole | undefined) ?? 'cloth';
+    const ovEn = Boolean((std.userData.localUniforms as CharacterMaterialLocalUniforms | undefined)?.uMatOverrideA.value.x);
+    const rk = resolveAdvRoleKey(role, ovEn);
+    const changed =
+      std.userData.advComplexity !== cTier ||
+      std.userData.advRoleKey !== rk ||
+      std.userData.advSkinOn !== sk ||
+      std.userData.advWetOn !== wt ||
+      std.userData.advHairOn !== hr ||
+      std.userData.advToonOn !== tn ||
+      std.userData.advPointOn !== pt ||
+      std.userData.advSpotOn !== sp ||
+      std.userData.advHdrOn !== hd ||
+      std.userData.advRimOn !== rm;
+    std.userData.advComplexity = cTier;
+    std.userData.advRoleKey = rk;
+    std.userData.advSkinOn = sk;
+    std.userData.advWetOn = wt;
+    std.userData.advHairOn = hr;
+    std.userData.advToonOn = tn;
+    std.userData.advPointOn = pt;
+    std.userData.advSpotOn = sp;
+    std.userData.advHdrOn = hd;
+    std.userData.advRimOn = rm;
+    if (changed) {
+      std.needsUpdate = true;
+    }
+  });
 }
 
 export function createMMDShaderMaterial(
@@ -716,97 +1299,71 @@ export function createMMDShaderMaterial(
     map.colorSpace = THREE.SRGBColorSpace;
   }
 
-  mat.userData.shaderId = 'ue5_pbr' as ShaderId;
+  const defAdv = createDefaultAdvancedRenderConfig();
+  mat.userData.shaderId = 'matte' as ShaderId;
   mat.userData.hasMorphTargets = true;
   mat.userData.inTorsoZone = true;
   mat.userData.sculptActive = false;
   mat.userData.scopeMaskVariant = false;
+  mat.userData.advComplexity = defAdv.quality.shaderComplexity;
+  mat.userData.advRoleKey = 'ot';
+  mat.userData.advSkinOn = defAdv.skin.enabled;
+  mat.userData.advWetOn = defAdv.wetCoat.enabled;
+  mat.userData.advHairOn = defAdv.hair.enabled;
+  mat.userData.advToonOn = defAdv.toon.enabled;
+  mat.userData.advPointOn = defAdv.lighting.pointEnabled && defAdv.lighting.pointIntensity > 0.005;
+  mat.userData.advSpotOn = defAdv.lighting.spotEnabled && defAdv.lighting.spotIntensity > 0.005;
+  mat.userData.advHdrOn = defAdv.lighting.hdrEnvEnabled && defAdv.lighting.hdrEnvIntensity > 0.005;
+  mat.userData.advRimOn = defAdv.lighting.rimEnabled && defAdv.lighting.rimIntensity > 0.005;
+  mat.userData.materialRole = 'cloth' as MaterialRole;
+  mat.userData.localUniforms = createCharacterMaterialLocalUniforms('cloth');
+
   mat.customProgramCacheKey = () => {
-    const sid = (mat.userData.shaderId as ShaderId) || 'ue5_pbr';
+    const sid = (mat.userData.shaderId as ShaderId) || 'matte';
     const m = mat.userData.hasMorphTargets !== false ? 1 : 0;
     const t = mat.userData.inTorsoZone !== false ? 1 : 0;
     const s = t && mat.userData.sculptActive === true ? 1 : 0;
     const k = mat.userData.scopeMaskVariant === true ? 1 : 0;
-    return `mmd-opt-v21-${sid}-m${m}-t${t}-s${s}-k${k}`;
+    const c = (mat.userData.advComplexity as string) || 'standard';
+    const rk = (mat.userData.advRoleKey as string) || 'ot';
+    const sk = mat.userData.advSkinOn && (rk === 'sk' || rk === 'custom') ? 1 : 0;
+    const wt = mat.userData.advWetOn ? 1 : 0;
+    const hr = mat.userData.advHairOn && (rk === 'hr' || rk === 'custom') ? 1 : 0;
+    const tn = mat.userData.advToonOn ? 1 : 0;
+    const pt = mat.userData.advPointOn ? 1 : 0;
+    const sp = mat.userData.advSpotOn ? 1 : 0;
+    const hd = mat.userData.advHdrOn ? 1 : 0;
+    const rm = mat.userData.advRimOn ? 1 : 0;
+    return `mmd-opt-v24-${sid}-m${m}-t${t}-s${s}-k${k}-c${c}-${sk}${wt}${hr}${tn}${pt}${sp}${hd}${rm}`;
   };
 
   mat.onBeforeCompile = (shader) => {
-    const activeShaderId: ShaderId = (mat.userData.shaderId as ShaderId) || 'ue5_pbr';
+    const activeShaderId: ShaderId = (mat.userData.shaderId as ShaderId) || 'matte';
     const hasMorph = mat.userData.hasMorphTargets !== false;
     const inTorso = mat.userData.inTorsoZone !== false;
     const sculpt = mat.userData.sculptActive === true;
     const scopeMask = mat.userData.scopeMaskVariant === true;
     const emitSculpt = inTorso && (sculpt || scopeMask);
+    const advComplexity: 'minimal' | 'standard' | 'full' =
+      mat.userData.advComplexity === 'minimal' || mat.userData.advComplexity === 'full'
+        ? mat.userData.advComplexity
+        : 'standard';
+    const advRoleKey = (mat.userData.advRoleKey as string) || 'ot';
+    const advSkinOn = Boolean(mat.userData.advSkinOn) && (advRoleKey === 'sk' || advRoleKey === 'custom');
+    const advWetOn = Boolean(mat.userData.advWetOn);
+    const advHairOn = Boolean(mat.userData.advHairOn) && (advRoleKey === 'hr' || advRoleKey === 'custom');
+    const advToonOn = Boolean(mat.userData.advToonOn);
+    const advPointOn = Boolean(mat.userData.advPointOn);
+    const advSpotOn = Boolean(mat.userData.advSpotOn);
+    const advHdrOn = Boolean(mat.userData.advHdrOn);
+    const advRimOn = Boolean(mat.userData.advRimOn);
+    const localUniforms =
+      (mat.userData.localUniforms as CharacterMaterialLocalUniforms | undefined) ??
+      createCharacterMaterialLocalUniforms((mat.userData.materialRole as MaterialRole) || 'cloth');
+    mat.userData.localUniforms = localUniforms;
 
     shader.uniforms.uClothShell = { value: mat.userData.isCloth ? 1.0 : 0.0 };
-    shader.uniforms.uOutfitClearance = uniforms.uOutfitClearance;
-    shader.uniforms.uHideInnerBody = uniforms.uHideInnerBody;
-    shader.uniforms.uClothesCoverActive = uniforms.uClothesCoverActive;
-    shader.uniforms.uChestCenter = uniforms.uChestCenter;
-    shader.uniforms.uChestOffset = uniforms.uChestOffset;
-    shader.uniforms.uChestOffsetL = uniforms.uChestOffsetL;
-    shader.uniforms.uChestOffsetR = uniforms.uChestOffsetR;
-    shader.uniforms.uChestWaveL = uniforms.uChestWaveL;
-    shader.uniforms.uChestWaveR = uniforms.uChestWaveR;
-    shader.uniforms.uHipCenter = uniforms.uHipCenter;
-    shader.uniforms.uHipOffset = uniforms.uHipOffset;
-    shader.uniforms.uHipOffsetL = uniforms.uHipOffsetL;
-    shader.uniforms.uHipOffsetR = uniforms.uHipOffsetR;
-    shader.uniforms.uHipWaveL = uniforms.uHipWaveL;
-    shader.uniforms.uHipWaveR = uniforms.uHipWaveR;
-    shader.uniforms.uThighOffsetL = uniforms.uThighOffsetL;
-    shader.uniforms.uThighOffsetR = uniforms.uThighOffsetR;
-    shader.uniforms.uBellyOffset = uniforms.uBellyOffset;
-    shader.uniforms.uJiggleRadius = uniforms.uJiggleRadius;
-    shader.uniforms.uUseVertexChest = uniforms.uUseVertexChest;
-    shader.uniforms.uUseVertexHip = uniforms.uUseVertexHip;
-    shader.uniforms.uUseVertexThigh = uniforms.uUseVertexThigh;
-    shader.uniforms.uUseVertexBelly = uniforms.uUseVertexBelly;
-    shader.uniforms.uZZZSquashVolume = uniforms.uZZZSquashVolume;
-    shader.uniforms.uJellyWaveA = uniforms.uJellyWaveA;
-    shader.uniforms.uJellyWaveB = uniforms.uJellyWaveB;
-
-    shader.uniforms.uModelHeight = uniforms.uModelHeight;
-    shader.uniforms.uBoobCenter = uniforms.uBoobCenter;
-    shader.uniforms.uChestMaxY = uniforms.uChestMaxY;
-    shader.uniforms.uBoobSize = uniforms.uBoobSize;
-    shader.uniforms.uBoobSculpt = uniforms.uBoobSculpt;
-    shader.uniforms.uWaistY = uniforms.uWaistY;
-    shader.uniforms.uWaistHipScale = uniforms.uWaistHipScale;
-    shader.uniforms.uAssCenter = uniforms.uAssCenter;
-    shader.uniforms.uAssSize = uniforms.uAssSize;
-    shader.uniforms.uThighBounds = uniforms.uThighBounds;
-    shader.uniforms.uThighSize = uniforms.uThighSize;
-
-    shader.uniforms.uShaderMode = uniforms.uShaderMode;
-    shader.uniforms.uTime = uniforms.uTime;
-    shader.uniforms.uSaturation = uniforms.uSaturation;
-    shader.uniforms.uContrast = uniforms.uContrast;
-    shader.uniforms.uMetallic = uniforms.uMetallic;
-    shader.uniforms.uGlossiness = uniforms.uGlossiness;
-    shader.uniforms.uRimIntensity = uniforms.uRimIntensity;
-    shader.uniforms.uShadowDepth = uniforms.uShadowDepth;
-    shader.uniforms.uSpecularIntensity = uniforms.uSpecularIntensity;
-    shader.uniforms.uToonSteps = uniforms.uToonSteps;
-    shader.uniforms.uToonSoftness = uniforms.uToonSoftness;
-    shader.uniforms.uAnimeWarmth = uniforms.uAnimeWarmth;
-    shader.uniforms.uAnimeHairSpec = uniforms.uAnimeHairSpec;
-    shader.uniforms.uDlssSharpness = uniforms.uDlssSharpness;
-    shader.uniforms.uDlssClarity = uniforms.uDlssClarity;
-    shader.uniforms.uDlssSkinGlow = uniforms.uDlssSkinGlow;
-    shader.uniforms.uSssStrength = uniforms.uSssStrength;
-    shader.uniforms.uClearcoat = uniforms.uClearcoat;
-    shader.uniforms.uAoStrength = uniforms.uAoStrength;
-    shader.uniforms.uExposure = uniforms.uExposure;
-    shader.uniforms.uBodycamBeam = uniforms.uBodycamBeam;
-    shader.uniforms.uBodycamGrit = uniforms.uBodycamGrit;
-    shader.uniforms.uBodycamGrain = uniforms.uBodycamGrain;
-    shader.uniforms.uKeyLightColor = uniforms.uKeyLightColor;
-    shader.uniforms.uLightDir = uniforms.uLightDir;
-    shader.uniforms.uLightDirView = uniforms.uLightDirView;
-    shader.uniforms.uMaskOutputMode = uniforms.uMaskOutputMode;
-    shader.uniforms.uMaskBodyParts = uniforms.uMaskBodyParts;
-    shader.uniforms.uHasActiveMorphs = uniforms.uHasActiveMorphs;
+    Object.assign(shader.uniforms, uniforms, localUniforms);
 
     shader.vertexShader = `
       uniform float uClothShell;
@@ -831,8 +1388,6 @@ export function createMMDShaderMaterial(
       uniform float uUseVertexThigh;
       uniform float uUseVertexBelly;
       uniform vec4 uZZZSquashVolume;
-      uniform vec4 uJellyWaveA;
-      uniform vec4 uJellyWaveB;
       uniform float uModelHeight;
       uniform vec3 uBoobCenter;
       uniform float uChestMaxY;
@@ -845,6 +1400,9 @@ export function createMMDShaderMaterial(
       uniform vec4 uThighBounds;
       uniform float uThighSize;
       varying float vHemiMix;
+      varying vec2 vMmdUv;
+      varying float vNormHeight;
+      varying float vWorldY;
       ${scopeMask ? 'varying vec4 vBodyZoneMask;' : ''}
     ` + shader.vertexShader;
 
@@ -1041,7 +1599,6 @@ export function createMMDShaderMaterial(
 
     const zzzVertexCode = inTorso
       ? `
-      // 2. ZZZ Hybrid Dual-Layer Deformation (Y-band + zero-offset early-outs skip ~85% of non-region vertices)
       float zzzCollider = uZZZSquashVolume.z;
 
       if (
@@ -1144,52 +1701,6 @@ export function createMMDShaderMaterial(
           transformed += clamp(bOff * wBelly, -0.038, 0.038);
         }
       }
-
-      // 3. Jelly Snake Physics: Smooth Slow Serpentine U-Wave & Cloth/Body Jelly Ripple
-      if (uJellyWaveB.w > 0.5) {
-        float jPhase = uJellyWaveA.x;
-        float jClothAmp = uJellyWaveA.y;
-        float jWaveLen = max(0.3, uJellyWaveA.z);
-        float jSquishAmp = uJellyWaveA.w;
-        float jClothRipple = uJellyWaveB.x;
-        float jBend = uJellyWaveB.y;
-        float jBodyRipple = uJellyWaveB.z;
-
-        float relY = (uWaistY - transformed.y) / max(0.08, 0.36 * hScale);
-        float lowerBodyT = clamp(relY, 0.0, 1.35);
-
-        if (uClothShell > 0.5) {
-          float radialDist = length(transformed.xz);
-          float angleTheta = radialDist > 0.005 * hScale ? atan(transformed.x, transformed.z) : 0.0;
-          float skirtEnv = smoothstep(-0.18, 0.72, lowerBodyT);
-          float topEnv = smoothstep(uWaistY - 0.08 * hScale, uBoobCenter.y + 0.04 * hScale, transformed.y) * 0.42;
-          float clothEnv = clamp(skirtEnv + topEnv, 0.0, 1.15);
-
-          if (clothEnv > 0.005 && (jClothAmp > 1e-5 || jClothRipple > 1e-5)) {
-            float uCurveA = sin(jPhase - relY * 2.4 * jWaveLen + angleTheta * 2.0);
-            float uCurveB = cos(jPhase * 0.75 - relY * 1.9 * jWaveLen - angleTheta);
-            float snakeSway = sin(jPhase - relY * 1.85 * jWaveLen);
-
-            vec2 radialDir = radialDist > 0.012 * hScale ? transformed.xz / radialDist : vec2(0.0, 1.0);
-            float radialWave = (uCurveA * 0.72 + 0.35) * (jClothAmp + jClothRipple * 0.55) * hScale * clothEnv;
-            float sideSnake = (snakeSway * jBend + uCurveB * jClothRipple * 0.65) * hScale * clothEnv;
-            float verticalJelly = (cos(jPhase * 1.1 - relY * 2.2 * jWaveLen) * jSquishAmp * 0.55) * hScale * clothEnv;
-
-            transformed.x += clamp(radialDir.x * radialWave + sideSnake * 0.75, -0.085, 0.085);
-            transformed.z += clamp(radialDir.y * radialWave + uCurveB * jClothAmp * 0.55 * hScale * clothEnv, -0.085, 0.085);
-            transformed.y += clamp(verticalJelly, -0.045, 0.045);
-          }
-        } else if (jBodyRipple > 0.0002 && transformed.y > uThighBounds.z && transformed.y < uChestMaxY) {
-          float softSine = sin(jPhase * 1.15 - transformed.y * (3.2 / max(0.25, hScale)));
-          float softCos = cos(jPhase * 0.85 + transformed.x * (5.0 / max(0.25, hScale)));
-          float torsoBand = smoothstep(uThighBounds.z, uAssCenter.y, transformed.y)
-                          * (1.0 - smoothstep(uChestMaxY - 0.05 * hScale, uChestMaxY, transformed.y));
-          if (torsoBand > 0.01) {
-            transformed.xz += objectNormal.xz * (softSine * jBodyRipple * hScale * torsoBand);
-            transformed.y += softCos * jBodyRipple * 0.45 * hScale * torsoBand;
-          }
-        }
-      }
       `
       : '';
 
@@ -1223,6 +1734,13 @@ export function createMMDShaderMaterial(
       '#include <project_vertex>',
       scopeMask
         ? `
+      #ifdef USE_UV
+        vMmdUv = uv;
+      #else
+        vMmdUv = vec2(0.5);
+      #endif
+      vNormHeight = clamp(transformed.y / max(0.4, uModelHeight), 0.0, 1.25);
+      vWorldY = (modelMatrix * vec4(transformed, 1.0)).y;
       #include <project_vertex>
       if (uMaskOutputMode < 0.5) {
         ${emitSculpt ? 'if (mmdClipHiddenInner > 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }' : ''}
@@ -1233,6 +1751,13 @@ export function createMMDShaderMaterial(
       }
       `
         : `
+      #ifdef USE_UV
+        vMmdUv = uv;
+      #else
+        vMmdUv = vec2(0.5);
+      #endif
+      vNormHeight = clamp(transformed.y / max(0.4, uModelHeight), 0.0, 1.25);
+      vWorldY = (modelMatrix * vec4(transformed, 1.0)).y;
       #include <project_vertex>
       ${emitSculpt ? 'if (mmdClipHiddenInner > 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }' : ''}
       vec3 upRow = vec3(modelMatrix[0][1], modelMatrix[1][1], modelMatrix[2][1]);
@@ -1244,32 +1769,84 @@ export function createMMDShaderMaterial(
       uniform float uTime;
       uniform float uSaturation;
       uniform float uContrast;
-      uniform float uMetallic;
-      uniform float uGlossiness;
       uniform float uRimIntensity;
-      uniform float uShadowDepth;
+      uniform float uGlossiness;
       uniform float uSpecularIntensity;
-      uniform float uToonSteps;
-      uniform float uToonSoftness;
-      uniform float uAnimeWarmth;
-      uniform float uAnimeHairSpec;
-      uniform float uDlssSharpness;
-      uniform float uDlssClarity;
-      uniform float uDlssSkinGlow;
-      uniform float uSssStrength;
-      uniform float uClearcoat;
       uniform float uAoStrength;
       uniform float uExposure;
-      uniform float uBodycamBeam;
-      uniform float uBodycamGrit;
-      uniform float uBodycamGrain;
+      uniform float uMatteVelvet;
+      uniform float uMatteMicroGrain;
+      uniform float uMatteScatter;
+      uniform float uSssStrength;
+      uniform float uMetallic;
+      uniform float uDlssSharpness;
+      uniform float uDlssClarity;
+      uniform float uMetalAnisotropy;
+      uniform float uMetalChromeDepth;
+      uniform sampler2D uWetSugarTex;
+      uniform float uClearcoat;
+      uniform float uWetSeeThrough;
+      uniform float uRainDropletDensity;
+      uniform float uRainDropletSize;
+      uniform float uRainSlideSpeed;
+      uniform float uSugarcoatSparkle;
+      uniform float uSugarcoatRoughness;
+      uniform float uWetEdgeFresnel;
+      uniform float uWetRefractionIor;
+      uniform float uWetAbsorption;
       uniform vec3 uKeyLightColor;
       uniform vec3 uLightDirView;
       uniform float uClothShell;
       uniform float uHideInnerBody;
       uniform float uMaskOutputMode;
       uniform vec2 uMaskBodyParts;
+
+      uniform vec3 uFillLightDirView;
+      uniform vec3 uFillLightColor;
+      uniform vec3 uRimLightColor;
+      uniform float uRimLightWidth;
+      uniform vec3 uPointLightPosView;
+      uniform vec3 uPointLightColor;
+      uniform float uPointLightRadius;
+      uniform vec3 uSpotLightPosView;
+      uniform vec3 uSpotLightDirView;
+      uniform vec3 uSpotLightColor;
+      uniform vec4 uSpotLightParams;
+      uniform float uHdrEnvIntensity;
+      uniform float uAdvAoStrength;
+      uniform float uContactShadowStrength;
+      uniform float uSpecAntialias;
+
+      uniform sampler2D uMicroDetailTex;
+      uniform vec4 uSkinParamsA;
+      uniform vec4 uSkinParamsB;
+      uniform vec4 uSkinParamsC;
+      uniform vec4 uSkinParamsD;
+      uniform vec3 uSkinSssTint;
+      uniform vec4 uWetParamsA;
+      uniform vec4 uWetParamsB;
+      uniform vec4 uWetParamsC;
+      uniform vec4 uHairParamsA;
+      uniform vec4 uHairParamsB;
+      uniform vec4 uHairParamsC;
+      uniform float uHairStrandFreq;
+      uniform vec4 uToonParamsA;
+      uniform vec4 uToonParamsB;
+      uniform vec4 uToonParamsC;
+      uniform vec3 uToonShadowTint;
+
+      uniform float uMatRole;
+      uniform vec4 uMatOverrideA;
+      uniform vec4 uMatOverrideB;
+      uniform vec4 uMatOverrideC;
+      uniform sampler2D uMatSphereMap;
+      uniform float uMatSphereMode;
+      uniform vec4 uMatDiffuseTint;
+
       varying float vHemiMix;
+      varying vec2 vMmdUv;
+      varying float vNormHeight;
+      varying float vWorldY;
       ${scopeMask ? 'varying vec4 vBodyZoneMask;' : ''}
 
       mediump float mmdGGX(mediump float NdotH, mediump float rough) {
@@ -1355,6 +1932,17 @@ export function createMMDShaderMaterial(
       : '';
 
     const kernelCode = buildFragmentKernel(activeShaderId);
+    const layersCode = buildAdvancedLayersCode(
+      advComplexity,
+      advSkinOn,
+      advWetOn,
+      advHairOn,
+      advToonOn,
+      advPointOn,
+      advSpotOn,
+      advHdrOn,
+      advRimOn
+    );
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
@@ -1364,9 +1952,7 @@ export function createMMDShaderMaterial(
       mediump vec3 N = nSq > 1e-6 ? normal * inversesqrt(nSq) : vec3(0.0, 0.0, 1.0);
       mediump float vSq = dot(vViewPosition, vViewPosition);
       mediump vec3 V = vSq > 1e-6 ? vViewPosition * inversesqrt(vSq) : vec3(0.0, 0.0, 1.0);
-      // uLightDirView is already unit-normalized once per frame on CPU
       mediump vec3 L = uLightDirView;
-      // Studio 3-point back/fill light opposite the key light so the back is also sculpted & well-lit
       mediump vec3 Lback = normalize(vec3(-L.x * 0.85, max(0.32, L.y * 0.65), -L.z));
       mediump vec3 rawH = L + V;
       mediump float hSq = dot(rawH, rawH);
@@ -1383,8 +1969,24 @@ export function createMMDShaderMaterial(
       mediump float backNdotH = max(dot(N, Hback), 0.0);
 
       mediump vec3 albedo = diffuseColor.rgb;
+      mediump vec3 sphereAdditive = vec3(0.0);
+      if (uMatSphereMode > 0.5) {
+        mediump vec2 spUv = clamp(vec2(N.x * 0.5 + 0.5, 0.5 - N.y * 0.5), 0.002, 0.998);
+        mediump vec3 spCol = texture2D(uMatSphereMap, spUv).rgb;
+        if (uMatSphereMode < 1.5) {
+          albedo *= mix(vec3(1.0), spCol, 0.72);
+        } else {
+          sphereAdditive = spCol * 0.42;
+        }
+      }
+
       mediump float rough = clamp(0.68 - uGlossiness * 0.58, 0.06, 0.88);
+      if (uMatOverrideA.x > 0.5 && uMatOverrideA.y >= 0.0) {
+        rough = clamp(uMatOverrideA.y, 0.04, 0.98);
+      }
       ${kernelCode}
+      col += sphereAdditive;
+      ${layersCode}
 
       // Linear Saturation & Filmic Contrast (with soft shadow toe so back areas never crush to pure black)
       mediump float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -1392,6 +1994,187 @@ export function createMMDShaderMaterial(
       col = max(col * 0.45, (col - 0.14) * uContrast + 0.14);
       gl_FragColor.rgb = col;
       ${transparent ? '' : 'gl_FragColor.a = 0.0;'}
+      `
+    );
+  };
+
+  return mat;
+}
+
+export function createOutlineShaderMaterial(
+  uniforms: JiggleShaderUniforms,
+  inTorsoZone: boolean,
+  hasMorphTargets: boolean,
+  isCloth: boolean,
+  edgeSize: number,
+  edgeColor?: THREE.Color
+): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color: edgeColor ? edgeColor.clone() : new THREE.Color('#1f1624'),
+    side: THREE.BackSide,
+    depthWrite: true,
+    transparent: false,
+  });
+
+  mat.userData.isOutlineMaterial = true;
+  mat.userData.inTorsoZone = inTorsoZone;
+  mat.userData.hasMorphTargets = hasMorphTargets;
+  mat.userData.isCloth = isCloth;
+  mat.userData.sculptActive = false;
+  mat.userData.edgeScale = new THREE.Vector4(Math.max(0.15, edgeSize), 1.0, 0, 0);
+
+  mat.customProgramCacheKey = () => {
+    const m = mat.userData.hasMorphTargets !== false ? 1 : 0;
+    const t = mat.userData.inTorsoZone !== false ? 1 : 0;
+    const s = t && mat.userData.sculptActive === true ? 1 : 0;
+    return `mmd-outline-v1-m${m}-t${t}-s${s}`;
+  };
+
+  mat.onBeforeCompile = (shader) => {
+    const hasMorph = mat.userData.hasMorphTargets !== false;
+    const inTorso = mat.userData.inTorsoZone !== false;
+    const sculpt = mat.userData.sculptActive === true;
+    const emitSculpt = inTorso && sculpt;
+
+    shader.uniforms.uClothShell = { value: mat.userData.isCloth ? 1.0 : 0.0 };
+    shader.uniforms.uEdgeScale = { value: mat.userData.edgeScale as THREE.Vector4 };
+    Object.assign(shader.uniforms, uniforms);
+
+    shader.vertexShader = `
+      uniform float uClothShell;
+      uniform vec4 uEdgeScale;
+      uniform float uOutfitClearance;
+      uniform float uHideInnerBody;
+      uniform float uClothesCoverActive;
+      uniform float uHasActiveMorphs;
+      uniform vec3 uChestOffsetL;
+      uniform vec3 uChestOffsetR;
+      uniform vec3 uChestWaveL;
+      uniform vec3 uChestWaveR;
+      uniform vec3 uHipOffsetL;
+      uniform vec3 uHipOffsetR;
+      uniform vec3 uHipWaveL;
+      uniform vec3 uHipWaveR;
+      uniform vec3 uThighOffsetL;
+      uniform vec3 uThighOffsetR;
+      uniform vec3 uBellyOffset;
+      uniform float uUseVertexChest;
+      uniform float uUseVertexHip;
+      uniform float uUseVertexThigh;
+      uniform float uUseVertexBelly;
+      uniform vec4 uZZZSquashVolume;
+      uniform float uModelHeight;
+      uniform vec3 uBoobCenter;
+      uniform float uChestMaxY;
+      uniform float uBoobSize;
+      uniform vec4 uBoobSculpt;
+      uniform float uWaistY;
+      uniform vec4 uWaistHipScale;
+      uniform vec3 uAssCenter;
+      uniform float uAssSize;
+      uniform vec4 uThighBounds;
+      uniform float uThighSize;
+      uniform vec4 uOutlineParams;
+      varying float vOutlineFade;
+    ` + shader.vertexShader;
+
+    if (hasMorph) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <morphnormal_vertex>', `if (uHasActiveMorphs > 0.5) {\n#include <morphnormal_vertex>\n}`)
+        .replace('#include <morphtarget_vertex>', `if (uHasActiveMorphs > 0.5) {\n#include <morphtarget_vertex>\n}`);
+    } else {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <morphnormal_vertex>', '')
+        .replace('#include <morphtarget_vertex>', '');
+    }
+
+    const sculptOut = emitSculpt
+      ? `
+      float cutoffSpan = clamp(uBoobSculpt.w, 0.45, 1.15);
+      float ceilingY = min(uBoobCenter.y + 0.068 * hScale * cutoffSpan, uChestMaxY);
+      if ((abs(uBoobSize - 1.0) > 0.005 || abs(uBoobSculpt.x - 1.0) > 0.003 || abs(uBoobSculpt.z) > 0.003) && transformed.y > uBoobCenter.y - 0.185 * hScale && transformed.y < ceilingY) {
+        float sideSignB = transformed.x >= 0.0 ? 1.0 : -1.0;
+        float spacingShift = (uBoobSculpt.y - 1.0) * 0.025 * hScale;
+        vec3 bCenter = vec3(sideSignB * max(0.015 * hScale, uBoobCenter.x + spacingShift), uBoobCenter.y, uBoobCenter.z);
+        vec3 toVertB = transformed - bCenter;
+        float radialB = 1.0 - smoothstep(0.012 * hScale, 0.138 * hScale, length(toVertB));
+        float frontMaskB = smoothstep(-0.025 * hScale, 0.032 * hScale, toVertB.z);
+        float vertMaskB = smoothstep(uBoobCenter.y - 0.18 * hScale, uBoobCenter.y - 0.075 * hScale, transformed.y)
+                        * (1.0 - smoothstep(ceilingY - 0.042 * hScale, ceilingY, transformed.y));
+        float weightB = radialB * frontMaskB * vertMaskB;
+        float deltaB = uBoobSize - 1.0;
+        float projBias = (uBoobSculpt.x - 1.0) * 0.055;
+        vec3 sculptedDir = vec3(toVertB.x * 0.72, min(toVertB.y * 0.14, 0.0015 * hScale) - max(0.0, deltaB) * 0.014 * hScale, max(0.0, toVertB.z) + 0.036 * hScale);
+        vec3 pushDirB = length(sculptedDir) > 1e-5 ? normalize(sculptedDir) : vec3(0.0, 0.0, 1.0);
+        transformed += pushDirB * ((deltaB * ((uClothShell > 0.5 && deltaB > 0.0) ? 0.138 : 0.115) + projBias) * hScale * weightB);
+        transformed.y -= uBoobSculpt.z * hScale * weightB;
+      }
+      if (abs(uAssSize - 1.0) > 0.005 && transformed.y > uAssCenter.y - 0.175 * hScale && transformed.y < uAssCenter.y + 0.145 * hScale) {
+        float sideSignA = transformed.x >= 0.0 ? 1.0 : -1.0;
+        vec3 toVertA = transformed - vec3(sideSignA * uAssCenter.x, uAssCenter.y, uAssCenter.z);
+        float weightA = (1.0 - smoothstep(0.015 * hScale, 0.155 * hScale, length(toVertA))) * smoothstep(0.025 * hScale, -0.022 * hScale, toVertA.z);
+        vec3 rawPushA = vec3(toVertA.x * 0.85, toVertA.y * 0.45, toVertA.z - 0.032 * hScale);
+        vec3 pushDirA = length(rawPushA) > 1e-5 ? normalize(rawPushA) : vec3(0.0, 0.0, -1.0);
+        transformed += pushDirA * ((uAssSize - 1.0) * 0.118 * hScale * weightA);
+      }
+      `
+      : '';
+
+    const zzzOut = inTorso
+      ? `
+      if (uUseVertexChest > 0.02 && transformed.y > uBoobCenter.y - 0.34 * hScale && transformed.y < uChestMaxY && abs(transformed.x) < uBoobCenter.x + 0.34 * hScale) {
+        float isPosX = step(0.0, transformed.x);
+        float sideSignC = isPosX > 0.5 ? 1.0 : -1.0;
+        vec3 dC = transformed - vec3(sideSignC * uBoobCenter.x, uBoobCenter.y, uBoobCenter.z);
+        float rC = 0.132 * hScale;
+        float wC = exp2(-dot(dC, dC) * (1.442695 / max(0.0004, rC * rC))) * smoothstep(-0.028 * hScale, 0.030 * hScale, dC.z);
+        transformed += clamp((mix(uChestOffsetR, uChestOffsetL, isPosX) + mix(uChestWaveR, uChestWaveL, isPosX)) * uUseVertexChest * wC, -0.065, 0.065);
+      }
+      if (uUseVertexHip > 0.02 && abs(transformed.y - uAssCenter.y) < 0.36 * hScale) {
+        float isPosX = step(0.0, transformed.x);
+        float sideSignH = isPosX > 0.5 ? 1.0 : -1.0;
+        vec3 dH = transformed - vec3(sideSignH * uAssCenter.x, uAssCenter.y, uAssCenter.z);
+        float rH = 0.148 * hScale;
+        float wH = exp2(-dot(dH, dH) * (1.442695 / max(0.0004, rH * rH))) * smoothstep(0.04 * hScale, -0.015 * hScale, dH.z);
+        transformed += clamp((mix(uHipOffsetR, uHipOffsetL, isPosX) + mix(uHipWaveR, uHipWaveL, isPosX)) * uUseVertexHip * wH, -0.072, 0.072);
+      }
+      `
+      : '';
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      float hScale = max(0.25, uModelHeight * 0.60241);
+      ${sculptOut}
+      ${zzzOut}
+      float outlineThickness = uOutlineParams.x * uEdgeScale.x * uEdgeScale.y * 0.0022 * hScale;
+      transformed += normalize(objectNormal) * outlineThickness;
+      `
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      #include <project_vertex>
+      float camDist = max(0.5, -mvPosition.z);
+      vOutlineFade = 1.0 - smoothstep(max(2.0, uOutlineParams.y * 0.55), max(3.0, uOutlineParams.y), camDist);
+      if (uOutlineParams.z < 0.5 || uEdgeScale.y < 0.02 || vOutlineFade < 0.02) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      }
+      `
+    );
+
+    shader.fragmentShader = `
+      uniform vec3 uOutlineColor;
+      varying float vOutlineFade;
+    ` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      if (vOutlineFade < 0.02) discard;
+      gl_FragColor = vec4(uOutlineColor, 0.0);
       `
     );
   };
@@ -1443,10 +2226,10 @@ export function applyShaderPresetToModel(
   params: ShaderParams,
   uniforms: JiggleShaderUniforms
 ) {
-  const modeCode = SHADER_MODE_MAP[shaderId] ?? 4.0;
+  const modeCode = SHADER_MODE_MAP[shaderId] ?? 0.0;
 
-  const azRad = ((params.lightAzimuth ?? 32) * Math.PI) / 180;
-  const elRad = ((params.lightElevation ?? 42) * Math.PI) / 180;
+  const azRad = ((params.lightAzimuth ?? 36) * Math.PI) / 180;
+  const elRad = ((params.lightElevation ?? 44) * Math.PI) / 180;
   const cosEl = Math.cos(elRad);
   uniforms.uLightDir.value.set(
     Math.sin(azRad) * cosEl,
@@ -1457,28 +2240,38 @@ export function applyShaderPresetToModel(
   uniforms.uShaderMode.value = modeCode;
   uniforms.uSaturation.value = params.saturation;
   uniforms.uContrast.value = params.contrast;
-  uniforms.uMetallic.value = params.metallic;
-  uniforms.uGlossiness.value = params.glossiness;
   uniforms.uRimIntensity.value = params.rimIntensity;
-  uniforms.uShadowDepth.value = params.shadowDepth;
+  uniforms.uGlossiness.value = params.glossiness;
   uniforms.uSpecularIntensity.value = params.specularIntensity;
-  uniforms.uToonSteps.value = params.toonSteps;
-  uniforms.uToonSoftness.value = params.toonSoftness;
-  uniforms.uAnimeWarmth.value = params.animeWarmth;
-  uniforms.uAnimeHairSpec.value = params.animeHairSpec;
-  uniforms.uDlssSharpness.value = params.dlssSharpness;
-  uniforms.uDlssClarity.value = params.dlssClarity;
-  uniforms.uDlssSkinGlow.value = params.dlssSkinGlow;
-  uniforms.uSssStrength.value = params.sssStrength ?? DEFAULT_SHADER_PARAMS.sssStrength;
-  uniforms.uClearcoat.value = params.clearcoat ?? DEFAULT_SHADER_PARAMS.clearcoat;
   uniforms.uAoStrength.value = params.aoStrength ?? DEFAULT_SHADER_PARAMS.aoStrength;
   uniforms.uExposure.value = params.exposure ?? DEFAULT_SHADER_PARAMS.exposure;
-  uniforms.uBodycamBeam.value = params.bodycamBeam ?? DEFAULT_PER_SHADER_PARAMS.bodycam.bodycamBeam;
-  uniforms.uBodycamGrit.value = params.bodycamGrit ?? DEFAULT_PER_SHADER_PARAMS.bodycam.bodycamGrit;
-  uniforms.uBodycamGrain.value = params.bodycamGrain ?? DEFAULT_PER_SHADER_PARAMS.bodycam.bodycamGrain;
+
+  uniforms.uMatteVelvet.value = params.matteVelvet ?? DEFAULT_PER_SHADER_PARAMS.matte.matteVelvet;
+  uniforms.uMatteMicroGrain.value = params.matteMicroGrain ?? DEFAULT_PER_SHADER_PARAMS.matte.matteMicroGrain;
+  uniforms.uMatteScatter.value = params.matteScatter ?? DEFAULT_PER_SHADER_PARAMS.matte.matteScatter;
+  uniforms.uSssStrength.value = params.sssStrength ?? DEFAULT_SHADER_PARAMS.sssStrength;
+
+  uniforms.uMetallic.value = params.metallic ?? DEFAULT_PER_SHADER_PARAMS.metallic.metallic;
+  uniforms.uDlssSharpness.value = params.dlssSharpness ?? DEFAULT_PER_SHADER_PARAMS.metallic.dlssSharpness;
+  uniforms.uDlssClarity.value = params.dlssClarity ?? DEFAULT_PER_SHADER_PARAMS.metallic.dlssClarity;
+  uniforms.uMetalAnisotropy.value = params.metalAnisotropy ?? DEFAULT_PER_SHADER_PARAMS.metallic.metalAnisotropy;
+  uniforms.uMetalChromeDepth.value = params.metalChromeDepth ?? DEFAULT_PER_SHADER_PARAMS.metallic.metalChromeDepth;
+
+  uniforms.uWetSugarTex.value = getSharedWetSugarcoatTexture();
+  uniforms.uClearcoat.value = params.clearcoat ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.clearcoat;
+  uniforms.uWetSeeThrough.value = params.wetSeeThrough ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetSeeThrough;
+  uniforms.uRainDropletDensity.value = params.rainDropletDensity ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.rainDropletDensity;
+  uniforms.uRainDropletSize.value = params.rainDropletSize ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.rainDropletSize;
+  uniforms.uRainSlideSpeed.value = params.rainSlideSpeed ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.rainSlideSpeed;
+  uniforms.uSugarcoatSparkle.value = params.sugarcoatSparkle ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.sugarcoatSparkle;
+  uniforms.uSugarcoatRoughness.value = params.sugarcoatRoughness ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.sugarcoatRoughness;
+  uniforms.uWetEdgeFresnel.value = params.wetEdgeFresnel ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetEdgeFresnel;
+  uniforms.uWetRefractionIor.value = params.wetRefractionIor ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetRefractionIor;
+  uniforms.uWetAbsorption.value = params.wetAbsorption ?? DEFAULT_PER_SHADER_PARAMS.blender_wet_sugarcoat.wetAbsorption;
+
   uniforms.uKeyLightColor.value.set(params.keyLightTint || '#fff5ea');
 
-  const useIBL = shaderId === 'metallic' || shaderId === 'ue5_pbr' || shaderId === 'rtx_studio';
+  const isMetal = shaderId === 'metallic';
 
   model.originalMaterials.forEach((orig, mat) => {
     const std = mat as THREE.MeshStandardMaterial;
@@ -1489,13 +2282,15 @@ export function applyShaderPresetToModel(
       std.needsUpdate = true;
     }
 
-    if (useIBL) {
+    if (isMetal) {
       std.metalness = Math.max(orig.metalness, params.metallic);
       std.roughness = Math.max(0.06, 0.50 - params.glossiness * 0.42);
       std.envMapIntensity = 0.0;
     } else {
       std.metalness = 0.0;
-      std.roughness = Math.max(0.16, 0.64 - params.glossiness * 0.38);
+      std.roughness = shaderId === 'matte'
+        ? Math.max(0.28, 0.88 - params.glossiness * 0.45)
+        : Math.max(0.12, 0.62 - params.glossiness * 0.42);
       std.envMapIntensity = 0.0;
     }
   });
@@ -1517,6 +2312,9 @@ export interface StageShaderUniforms {
   uStageALToonLift: { value: number };
   uStageALExposure: { value: number };
   uStageALFallbackNeon: { value: number };
+  uStagePreserveColor: { value: number };
+  uStageNeutralBalance: { value: number };
+  uStageXEmissiveFidelity: { value: number };
   uStageLightDirView: { value: THREE.Vector3 };
   uStageLightColor: { value: THREE.Color };
 }
@@ -1548,8 +2346,11 @@ export function createStageShaderUniforms(): StageShaderUniforms {
     uStageALToonLift: { value: 0.38 },
     uStageALExposure: { value: 1.10 },
     uStageALFallbackNeon: { value: 1.0 },
+    uStagePreserveColor: { value: 1.0 },
+    uStageNeutralBalance: { value: 1.0 },
+    uStageXEmissiveFidelity: { value: 1.0 },
     uStageLightDirView: { value: new THREE.Vector3(0.35, 0.72, 0.58).normalize() },
-    uStageLightColor: { value: new THREE.Color(1.0, 0.96, 0.92) },
+    uStageLightColor: { value: new THREE.Color(1.0, 1.0, 1.0) },
   };
 }
 
@@ -1570,6 +2371,9 @@ export function syncStageShaderUniforms(
   u.uStageALToonLift.value = cfg.toonShadowLift;
   u.uStageALExposure.value = cfg.stageExposure;
   u.uStageALFallbackNeon.value = cfg.fallbackNeonDetect ? 1.0 : 0.0;
+  u.uStagePreserveColor.value = cfg.preserveOriginalColors !== false ? 1.0 : 0.0;
+  u.uStageNeutralBalance.value = cfg.neutralLightBalance ?? 1.0;
+  u.uStageXEmissiveFidelity.value = cfg.xEmissiveFidelity ?? 1.0;
   u.uStageLightDirView.value.copy(lightDirView).normalize();
   u.uStageLightColor.value.copy(lightColor);
 }
@@ -1627,7 +2431,8 @@ export function createStageShaderMaterial(
   mat.userData.stageMatUniforms = localUniforms;
   mat.userData.baseMaterialMeta = meta;
   mat.userData.isStageMaterial = true;
-  mat.customProgramCacheKey = () => `mmd_stage_al_v1_${transparent ? 't' : 'o'}_${sphereMap ? 'sp' : 'no'}`;
+  mat.userData.defaultSide = side;
+  mat.customProgramCacheKey = () => `mmd_stage_al_v2_${transparent ? 't' : 'o'}_${sphereMap ? 'sp' : 'no'}`;
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, stageUniforms, localUniforms);
@@ -1644,6 +2449,9 @@ export function createStageShaderMaterial(
       uniform float uStageALToonLift;
       uniform float uStageALExposure;
       uniform float uStageALFallbackNeon;
+      uniform float uStagePreserveColor;
+      uniform float uStageNeutralBalance;
+      uniform float uStageXEmissiveFidelity;
       uniform vec3 uStageLightDirView;
       uniform vec3 uStageLightColor;
       uniform vec4 uMatDiffuse;
@@ -1712,7 +2520,11 @@ export function createStageShaderMaterial(
       mediump float lit = mix(shadowCurve, 1.0, clamp(uStageALToonLift, 0.0, 1.0));
       mediump vec3 ambCol = uMatAmbient * uStageALAmbientBoost;
 
-      mediump vec3 directCol = baseAlbedo * (ambCol * 0.62 + uStageLightColor * lit * 0.88) + sphereAdd;
+      mediump float preserveMix = clamp(uStagePreserveColor * uStageNeutralBalance, 0.0, 1.0);
+      mediump vec3 keyCol = mix(uStageLightColor, vec3(1.0), preserveMix);
+      mediump vec3 ambFill = mix(ambCol * 0.62, max(ambCol * 0.72, vec3(0.24 * clamp(uStageNeutralBalance, 0.0, 1.5))), uStagePreserveColor);
+
+      mediump vec3 directCol = baseAlbedo * (ambFill + keyCol * mix(0.62, 1.0, lit) * 0.86) + sphereAdd;
 
       // PC MMD AutoLuminous standard: specularPower > threshold emits HDR radiance
       mediump float alDelta = max(0.0, uMatSpecPower - uStageALPowerThreshold);
@@ -1723,21 +2535,22 @@ export function createStageShaderMaterial(
 
       if (alPowerWeight < 0.01 && uMatSpecPower > 0.5) {
         mediump float specTerm = pow(max(dot(N, H), 0.0), clamp(uMatSpecPower, 1.0, 96.0));
-        directCol += uMatSpecular * uStageLightColor * specTerm * 0.42;
+        directCol += uMatSpecular * keyCol * specTerm * 0.42;
+      }
+
+      // Soft standard .x / .pmx self-illumination preserves authored colors without HDR bloom blowout
+      mediump float emMax = max(uMatEmissive.r, max(uMatEmissive.g, uMatEmissive.b));
+      if (emMax > 0.005) {
+        mediump vec3 softEmBase = uMatEmissive * (uMatHasMap > 0.5 ? max(diffuseColor.rgb, vec3(0.45)) : vec3(1.0));
+        directCol += softEmBase * clamp(uStageXEmissiveFidelity, 0.0, 1.5) * 0.68;
       }
 
       mediump vec3 alEmission = vec3(0.0);
-      if (uStageALEnabled > 0.5) {
+      if (uStageALEnabled > 0.5 && (alPowerWeight > 0.005 || fallbackAL > 0.005)) {
         mediump vec3 glowBase = max(baseAlbedo + ambCol * 0.38, uMatEmissive * (uMatHasMap > 0.5 ? diffuseColor.rgb : vec3(1.0)));
         mediump float gLuma = dot(glowBase, vec3(0.2126, 0.7152, 0.0722));
         mediump vec3 satGlow = max(vec3(0.0), mix(vec3(gLuma), glowBase, uStageALSaturation));
         alEmission += satGlow * (alPowerWeight + fallbackAL) * uStageALIntensity;
-        if (max(uMatEmissive.r, max(uMatEmissive.g, uMatEmissive.b)) > 0.005) {
-          mediump vec3 eBase = uMatEmissive * (uMatHasMap > 0.5 ? max(diffuseColor.rgb, vec3(0.35)) : vec3(1.0));
-          mediump float eLuma = dot(eBase, vec3(0.2126, 0.7152, 0.0722));
-          mediump vec3 satEmissive = max(vec3(0.0), mix(vec3(eLuma), eBase, uStageALSaturation));
-          alEmission += satEmissive * (0.45 + 0.85 * uStageALIntensity);
-        }
       }
 
       gl_FragColor.rgb = directCol * uStageALExposure + alEmission;
@@ -1770,8 +2583,8 @@ export function upgradeObjectForStageAutoLuminous(
       const emInt = typeof std.emissiveIntensity === 'number' ? std.emissiveIntensity : 1.0;
       em.multiplyScalar(emInt);
       const name = std.name || mesh.name || `StagePart_${metas.length + idx + 1}`;
-      const neonHint = detectStageNeonHint(name) || Math.max(em.r, em.g, em.b) > 0.05;
-      const specPower = Math.max(em.r, em.g, em.b) > 0.05 ? 110 : typeof std.shininess === 'number' ? std.shininess : 12;
+      const neonHint = detectStageNeonHint(name) || Math.max(em.r, em.g, em.b) > 0.15;
+      const specPower = Math.max(em.r, em.g, em.b) > 0.15 ? 110 : typeof std.shininess === 'number' ? std.shininess : 12;
       const meta: PMXMaterialMeta = {
         index: metas.length,
         name,
@@ -1784,7 +2597,7 @@ export function upgradeObjectForStageAutoLuminous(
         sphereMode: 0,
         hasTexture: Boolean(std.map),
         hasSphereMap: false,
-        isAutoLuminous: specPower > 100 || Math.max(em.r, em.g, em.b) > 0.05,
+        isAutoLuminous: specPower > 100,
         hasNeonHint: neonHint,
         emissive: [em.r, em.g, em.b],
       };

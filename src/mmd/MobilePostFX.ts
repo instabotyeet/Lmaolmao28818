@@ -17,6 +17,7 @@ const KawaseHighPassShader = {
     uScopeMode: { value: 0 }, // 0=scene, 1=model (alpha), 2=body_part (tScopeMask.g), 3=stage_floor (alpha)
     uAllowStageALBloom: { value: 1.0 },
     uHdrScale: { value: HDR_BLOOM_RANGE },
+    uBaseIsRgba8: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -39,10 +40,15 @@ const KawaseHighPassShader = {
     uniform int uScopeMode;
     uniform float uAllowStageALBloom;
     uniform float uHdrScale;
+    uniform float uBaseIsRgba8;
     varying vec2 vUv;
 
     vec3 karisSample(vec3 c) {
       float maxCh = max(c.r, max(c.g, c.b));
+      if (uBaseIsRgba8 > 0.5 && maxCh > 0.72) {
+        c *= 1.0 + smoothstep(0.72, 1.0, maxCh) * 0.65;
+        maxCh = max(c.r, max(c.g, c.b));
+      }
       if (maxCh > uClamp) {
         c *= (uClamp / max(0.0001, maxCh));
       }
@@ -60,7 +66,9 @@ const KawaseHighPassShader = {
       vec3 col = (karisSample(s0.rgb) + karisSample(s1.rgb) + karisSample(s2.rgb) + karisSample(s3.rgb)) * 0.25;
 
       float hdrPeak = max(rawMaxCol.r, max(rawMaxCol.g, rawMaxCol.b));
-      float alStageAllow = uAllowStageALBloom > 0.5 ? smoothstep(1.02, 1.38, hdrPeak) : 0.0;
+      float alStageAllow = uAllowStageALBloom > 0.5
+        ? (uBaseIsRgba8 > 0.5 ? smoothstep(0.88, 0.995, hdrPeak) : smoothstep(1.02, 1.38, hdrPeak))
+        : 0.0;
 
       float scopeWeight = 1.0;
       if (uScopeMode == 1) {
@@ -346,8 +354,230 @@ export class DualKawaseBloomPass extends Pass {
 }
 
 /**
- * Fused Final Pass: Bloom Composite + ACES Filmic ToneMapping + sRGB + 4-Tap IGN Motion Blur + Contrast Edge AA.
- * Eliminates 3 separate full-screen RGBA16F passes (OutputPass + MotionBlurPass + FXAAShader).
+ * Half-resolution Mobile Depth FX Pass (SSAO-lite + SSR-lite).
+ * Runs in a single RGBA8 target at 50% physical resolution ONLY when ssaoEnabled || ssrEnabled.
+ * RGB = SSR reflection bounce radiance, A = (1.0 - SSAO occlusion factor).
+ */
+export class MobileDepthFXPass extends Pass {
+  uniforms: Record<string, THREE.IUniform>;
+  private rt: THREE.WebGLRenderTarget;
+  private mat: THREE.ShaderMaterial;
+  private fsQuad: FullScreenQuad;
+
+  constructor(physW: number, physH: number) {
+    super();
+    this.needsSwap = false;
+    this.enabled = false;
+
+    const rw = Math.max(128, Math.round(physW * 0.5));
+    const rh = Math.max(128, Math.round(physH * 0.5));
+    this.rt = new THREE.WebGLRenderTarget(rw, rh, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+
+    this.uniforms = {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      uTexelSize: { value: new THREE.Vector2(1 / rw, 1 / rh) },
+      uCameraNear: { value: 0.05 },
+      uCameraFar: { value: 80.0 },
+      uTanHalfFov: { value: Math.tan((40 * Math.PI) / 360) },
+      uAspect: { value: 1.0 },
+      uSsaoEnabled: { value: 0.0 },
+      uSsaoIntensity: { value: 0.55 },
+      uSsaoRadius: { value: 0.45 },
+      uSsaoBias: { value: 0.03 },
+      uSsrEnabled: { value: 0.0 },
+      uSsrIntensity: { value: 0.45 },
+      uSsrMaxSteps: { value: 4.0 },
+      uSsrRoughnessCutoff: { value: 0.55 },
+      uSsrEdgeFade: { value: 0.2 },
+    };
+
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision mediump float;
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tDepth;
+        uniform vec2 uTexelSize;
+        uniform float uCameraNear;
+        uniform float uCameraFar;
+        uniform float uTanHalfFov;
+        uniform float uAspect;
+        uniform float uSsaoEnabled;
+        uniform float uSsaoIntensity;
+        uniform float uSsaoRadius;
+        uniform float uSsaoBias;
+        uniform float uSsrEnabled;
+        uniform float uSsrIntensity;
+        uniform float uSsrMaxSteps;
+        uniform float uSsrRoughnessCutoff;
+        uniform float uSsrEdgeFade;
+        varying vec2 vUv;
+
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        highp float readLinearDepth(highp vec2 uv) {
+          highp float z = texture2D(tDepth, clamp(uv, 0.001, 0.999)).r;
+          highp float zNdc = z * 2.0 - 1.0;
+          return (2.0 * uCameraNear * uCameraFar) / max(0.0001, uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear));
+        }
+
+        highp vec3 viewPosFromDepth(highp vec2 uv, highp float linZ) {
+          highp vec2 ndc = uv * 2.0 - 1.0;
+          return vec3(ndc.x * linZ * uTanHalfFov * uAspect, ndc.y * linZ * uTanHalfFov, -linZ);
+        }
+        #else
+        float readLinearDepth(vec2 uv) {
+          float z = texture2D(tDepth, clamp(uv, 0.001, 0.999)).r;
+          float zNdc = z * 2.0 - 1.0;
+          return (2.0 * uCameraNear * uCameraFar) / max(0.0001, uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear));
+        }
+
+        vec3 viewPosFromDepth(vec2 uv, float linZ) {
+          vec2 ndc = uv * 2.0 - 1.0;
+          return vec3(ndc.x * linZ * uTanHalfFov * uAspect, ndc.y * linZ * uTanHalfFov, -linZ);
+        }
+        #endif
+
+        void main() {
+          float depthZ = readLinearDepth(vUv);
+          if (depthZ > uCameraFar * 0.92) {
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+          }
+
+          vec3 P = viewPosFromDepth(vUv, depthZ);
+          float dR = readLinearDepth(vUv + vec2(uTexelSize.x, 0.0));
+          float dU = readLinearDepth(vUv + vec2(0.0, uTexelSize.y));
+          vec3 pR = viewPosFromDepth(vUv + vec2(uTexelSize.x, 0.0), dR);
+          vec3 pU = viewPosFromDepth(vUv + vec2(0.0, uTexelSize.y), dU);
+          vec3 N = normalize(cross(pR - P, pU - P));
+          if (dot(N, -P) < 0.0) N = -N;
+
+          float aoFactor = 1.0;
+          if (uSsaoEnabled > 0.5) {
+            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            float radScreen = clamp((uSsaoRadius * 0.35) / max(0.35, depthZ), 0.004, 0.048);
+            float occ = 0.0;
+            float angle0 = ign * 6.2831853;
+            for (int i = 0; i < 4; i++) {
+              float a = angle0 + float(i) * 1.5707963;
+              vec2 off = vec2(cos(a), sin(a)) * radScreen * (0.45 + 0.55 * fract(ign + float(i) * 0.37));
+              vec2 suv = vUv + off;
+              float sz = readLinearDepth(suv);
+              vec3 diff = viewPosFromDepth(suv, sz) - P;
+              float distSq = dot(diff, diff);
+              float dist = sqrt(max(1e-6, distSq));
+              float rangeAtt = smoothstep(uSsaoRadius * 1.4, 0.0, dist);
+              float horizon = max(0.0, dot(N, diff / dist) - uSsaoBias);
+              occ += horizon * rangeAtt;
+            }
+            aoFactor = clamp(1.0 - (occ * 0.25) * uSsaoIntensity * 1.65, 0.12, 1.0);
+          }
+
+          vec3 ssrCol = vec3(0.0);
+          if (uSsrEnabled > 0.5) {
+            vec3 V = normalize(P);
+            vec3 R = reflect(V, N);
+            if (R.z < 0.35) {
+              vec3 baseSample = texture2D(tDiffuse, vUv).rgb;
+              float luma = dot(baseSample, vec3(0.2126, 0.7152, 0.0722));
+              float glossGate = smoothstep(0.05, max(0.15, 1.0 - uSsrRoughnessCutoff * 0.7), luma + max(0.0, N.y) * 0.22);
+              vec2 rayDirUv = vec2(
+                R.x / max(0.25, uTanHalfFov * uAspect * depthZ),
+                R.y / max(0.25, uTanHalfFov * depthZ)
+              );
+              float rayLen = length(rayDirUv);
+              if (rayLen > 0.0001 && glossGate > 0.01) {
+                float steps = clamp(uSsrMaxSteps, 1.0, 6.0);
+                float stepSize = 0.022;
+                vec2 dirNorm = rayDirUv / rayLen;
+                vec2 hitUv = vec2(-1.0);
+                for (int i = 1; i <= 6; i++) {
+                  if (float(i) > steps) break;
+                  vec2 testUv = vUv + dirNorm * (stepSize * float(i) * (0.7 + 0.3 * float(i)));
+                  if (testUv.x < 0.01 || testUv.x > 0.99 || testUv.y < 0.01 || testUv.y > 0.99) break;
+                  float sceneZ = readLinearDepth(testUv);
+                  float marchZ = depthZ - R.z * float(i) * 0.28;
+                  if (sceneZ < marchZ && (marchZ - sceneZ) < 0.55) {
+                    hitUv = testUv;
+                    break;
+                  }
+                }
+                if (hitUv.x >= 0.0) {
+                  vec2 edgeDist = min(hitUv, 1.0 - hitUv);
+                  float edgeFade = smoothstep(0.0, max(0.02, uSsrEdgeFade), min(edgeDist.x, edgeDist.y));
+                  vec3 hitSample = texture2D(tDiffuse, hitUv).rgb;
+                  float f1 = clamp(1.0 - max(0.0, dot(N, -V)), 0.0, 1.0);
+                  float fres = f1 * f1 * f1;
+                  ssrCol = min(hitSample, vec3(2.2)) * edgeFade * glossGate * (0.28 + 0.72 * fres) * uSsrIntensity;
+                }
+              }
+            }
+          }
+
+          gl_FragColor = vec4(clamp(ssrCol * 0.5, 0.0, 1.0), aoFactor);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    this.fsQuad = new FullScreenQuad(this.mat);
+  }
+
+  get texture(): THREE.Texture {
+    return this.rt.texture;
+  }
+
+  setSize(physW: number, physH: number) {
+    const rw = Math.max(128, Math.round(physW * 0.5));
+    const rh = Math.max(128, Math.round(physH * 0.5));
+    this.rt.setSize(rw, rh);
+    (this.uniforms.uTexelSize.value as THREE.Vector2).set(1 / rw, 1 / rh);
+  }
+
+  render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    const prevAutoClear = renderer.autoClear;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.autoClear = false;
+    try {
+      this.uniforms.tDiffuse.value = readBuffer.texture;
+      if (readBuffer.depthTexture) {
+        this.uniforms.tDepth.value = readBuffer.depthTexture;
+      }
+      renderer.setRenderTarget(this.rt);
+      renderer.clear(true, false, false);
+      this.fsQuad.render(renderer);
+    } finally {
+      renderer.autoClear = prevAutoClear;
+      renderer.setRenderTarget(prevTarget);
+    }
+  }
+
+  dispose() {
+    this.rt.dispose();
+    this.mat.dispose();
+    this.fsQuad.dispose();
+  }
+}
+
+/**
+ * Fused Final Pass: Depth DoF + SSAO/SSR Composite + Bloom + Multi-Curve Tone Mapping +
+ * Color Grading + Vignette + sRGB + 4-Tap IGN Motion Blur + Contrast Edge AA.
  */
 export class UberPostPass extends Pass {
   uniforms: Record<string, THREE.IUniform>;
@@ -364,6 +594,10 @@ export class UberPostPass extends Pass {
       tBloomTight: { value: null },
       tBloomWide: { value: null },
       tScopeMask: { value: null },
+      tDepth: { value: null },
+      tDepthFx: { value: null },
+      uCameraNear: { value: 0.05 },
+      uCameraFar: { value: 80.0 },
       uBloomEnabled: { value: 0.0 },
       uBloomStrength: { value: 0.65 },
       uScatterMix: { value: 0.5 },
@@ -371,11 +605,34 @@ export class UberPostPass extends Pass {
       uBloomTintMix: { value: 0.16 },
       uHdrScale: { value: HDR_BLOOM_RANGE },
       uToneMappingExposure: { value: 1.04 },
+      uToneMappingMode: { value: 0 }, // 0=aces_filmic, 1=neutral_pbr, 2=reinhard2, 3=cinema_filmic
+      uColorGradingEnabled: { value: 0.0 },
+      uColorTemp: { value: 0.0 },
+      uColorTint: { value: 0.0 },
+      uColorSat: { value: 1.0 },
+      uColorVibrance: { value: 0.12 },
+      uColorContrast: { value: 1.0 },
+      uShadowLift: { value: 0.0 },
+      uHighlightGain: { value: 1.0 },
+      uColorGamma: { value: 1.0 },
+      uVignetteEnabled: { value: 0.0 },
+      uVignetteIntensity: { value: 0.35 },
+      uVignetteSmoothness: { value: 0.55 },
+      uVignetteRoundness: { value: 0.72 },
+      uDofEnabled: { value: 0.0 },
+      uDofFocusDist: { value: 2.6 },
+      uDofFocalRange: { value: 1.4 },
+      uDofBlurStrength: { value: 0.65 },
+      uDofBokehEdge: { value: 0.45 },
+      uSsaoEnabled: { value: 0.0 },
+      uSsrEnabled: { value: 0.0 },
       uMotionBlurEnabled: { value: 0.0 },
       uBlurVel: { value: new THREE.Vector2(0, 0) },
       uMotionBlurStrength: { value: 0.0 },
       uBlurScopeMode: { value: 0 }, // 0=scene, 1=model (alpha), 2=body_part (tScopeMask.b), 3=stage_floor (alpha)
       uTexelSize: { value: new THREE.Vector2(1 / Math.max(1, physW), 1 / Math.max(1, physH)) },
+      uEdgeAaEnabled: { value: 1.0 },
+      uMobileFast: { value: 0.0 },
     };
 
     this.mat = new THREE.ShaderMaterial({
@@ -393,6 +650,10 @@ export class UberPostPass extends Pass {
         uniform sampler2D tBloomTight;
         uniform sampler2D tBloomWide;
         uniform sampler2D tScopeMask;
+        uniform sampler2D tDepth;
+        uniform sampler2D tDepthFx;
+        uniform float uCameraNear;
+        uniform float uCameraFar;
         uniform float uBloomEnabled;
         uniform float uBloomStrength;
         uniform float uScatterMix;
@@ -400,11 +661,34 @@ export class UberPostPass extends Pass {
         uniform float uBloomTintMix;
         uniform float uHdrScale;
         uniform float uToneMappingExposure;
+        uniform int uToneMappingMode;
+        uniform float uColorGradingEnabled;
+        uniform float uColorTemp;
+        uniform float uColorTint;
+        uniform float uColorSat;
+        uniform float uColorVibrance;
+        uniform float uColorContrast;
+        uniform float uShadowLift;
+        uniform float uHighlightGain;
+        uniform float uColorGamma;
+        uniform float uVignetteEnabled;
+        uniform float uVignetteIntensity;
+        uniform float uVignetteSmoothness;
+        uniform float uVignetteRoundness;
+        uniform float uDofEnabled;
+        uniform float uDofFocusDist;
+        uniform float uDofFocalRange;
+        uniform float uDofBlurStrength;
+        uniform float uDofBokehEdge;
+        uniform float uSsaoEnabled;
+        uniform float uSsrEnabled;
         uniform float uMotionBlurEnabled;
         uniform vec2 uBlurVel;
         uniform float uMotionBlurStrength;
         uniform int uBlurScopeMode;
         uniform vec2 uTexelSize;
+        uniform float uEdgeAaEnabled;
+        uniform float uMobileFast;
         varying vec2 vUv;
 
         vec3 rrtAndOdtFit(vec3 v) {
@@ -413,7 +697,48 @@ export class UberPostPass extends Pass {
           return a / b;
         }
 
-        vec3 toneMapAndSrgb(vec3 color) {
+        vec3 applyColorGradingLinear(vec3 c) {
+          if (uColorGradingEnabled < 0.5) return c;
+          c.r *= (1.0 + uColorTemp * 0.16 + uColorTint * 0.08);
+          c.g *= (1.0 - uColorTint * 0.12);
+          c.b *= (1.0 - uColorTemp * 0.16 + uColorTint * 0.08);
+          c = max(c, vec3(0.0));
+          c = max(vec3(0.0), c * uHighlightGain + vec3(uShadowLift * 0.08));
+          c = max(vec3(0.0), (c - 0.18) * uColorContrast + 0.18);
+
+          float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          float maxCh = max(c.r, max(c.g, c.b));
+          float minCh = min(c.r, min(c.g, c.b));
+          float satAmt = maxCh - minCh;
+          float vibWeight = 1.0 + uColorVibrance * (1.0 - clamp(satAmt * 1.4, 0.0, 1.0));
+          return max(mix(vec3(luma), c, max(0.0, uColorSat * vibWeight)), vec3(0.0));
+        }
+
+        vec3 toneMapCurve(vec3 color) {
+          color *= max(0.1, uToneMappingExposure);
+          if (uToneMappingMode == 1) {
+            float startCompression = 0.76;
+            float x = min(color.r, min(color.g, color.b));
+            float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+            color -= offset;
+            float peak = max(color.r, max(color.g, color.b));
+            if (peak >= startCompression) {
+              float d = 1.0 - startCompression;
+              float newPeak = 1.0 - d * d / (peak + d - startCompression);
+              color *= newPeak / max(0.0001, peak);
+              float g = 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0);
+              color = mix(color, vec3(newPeak), g);
+            }
+            return clamp(color, 0.0, 1.0);
+          }
+          if (uToneMappingMode == 2) {
+            return clamp(color / (1.0 + color * 0.85) * 1.12, 0.0, 1.0);
+          }
+          if (uToneMappingMode == 3) {
+            vec3 x = max(vec3(0.0), color * 0.92 - vec3(0.004));
+            vec3 mapped = (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);
+            return clamp(pow(mapped, vec3(1.18)), 0.0, 1.0);
+          }
           const mat3 ACESInputMat = mat3(
             vec3(0.59719, 0.07600, 0.02840),
             vec3(0.35458, 0.90834, 0.13383),
@@ -424,11 +749,23 @@ export class UberPostPass extends Pass {
             vec3(-0.53108,  1.10813, -0.07276),
             vec3(-0.07367, -0.00605,  1.07602)
           );
-          color *= (uToneMappingExposure / 0.6);
-          color = ACESInputMat * color;
+          color = ACESInputMat * (color / 0.6);
           color = rrtAndOdtFit(color);
-          color = clamp(ACESOutputMat * color, 0.0, 1.0);
-          // Fast exact piecewise linear->sRGB
+          return clamp(ACESOutputMat * color, 0.0, 1.0);
+        }
+
+        vec3 toneMapAndSrgb(vec3 color) {
+          color = applyColorGradingLinear(color);
+          color = toneMapCurve(color);
+          if (uColorGradingEnabled > 0.5 && abs(uColorGamma - 1.0) > 0.01) {
+            color = pow(max(color, vec3(0.0)), vec3(1.0 / clamp(uColorGamma, 0.6, 1.6)));
+          }
+          if (uVignetteEnabled > 0.5) {
+            vec2 vigUv = (vUv - 0.5) * vec2(mix(1.0, 1.35, clamp(1.0 - uVignetteRoundness, 0.0, 1.0)), 1.0);
+            float dist = length(vigUv) * 1.4142;
+            float vig = smoothstep(1.05 - uVignetteSmoothness * 0.55, 0.25, dist);
+            color *= mix(1.0 - clamp(uVignetteIntensity, 0.0, 0.95), 1.0, vig);
+          }
           vec3 hi = 1.055 * pow(max(color, vec3(0.0)), vec3(0.4166667)) - 0.055;
           vec3 lo = color * 12.92;
           return mix(lo, hi, step(vec3(0.0031308), color));
@@ -452,20 +789,67 @@ export class UberPostPass extends Pass {
           return smoothstep(0.08, 0.55, rawStageAlpha);
         }
 
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        highp float readLinearDepthUber(highp vec2 uv) {
+          highp float z = texture2D(tDepth, clamp(uv, 0.001, 0.999)).r;
+          highp float zNdc = z * 2.0 - 1.0;
+          return (2.0 * uCameraNear * uCameraFar) / max(0.0001, uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear));
+        }
+        #else
+        float readLinearDepthUber(vec2 uv) {
+          float z = texture2D(tDepth, clamp(uv, 0.001, 0.999)).r;
+          float zNdc = z * 2.0 - 1.0;
+          return (2.0 * uCameraNear * uCameraFar) / max(0.0001, uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear));
+        }
+        #endif
+
         void main() {
           vec4 rawCenter = texture2D(tDiffuse, vUv);
+          float dfxAo = 1.0;
+          vec3 dfxSsr = vec3(0.0);
+          if (uSsaoEnabled > 0.5 || uSsrEnabled > 0.5) {
+            vec4 dfx = texture2D(tDepthFx, vUv);
+            if (uSsaoEnabled > 0.5) dfxAo = dfx.a;
+            if (uSsrEnabled > 0.5) dfxSsr = dfx.rgb * 2.0;
+          }
           vec3 centerBloom = uBloomEnabled > 0.5 ? evalBloom(vUv) : vec3(0.0);
-          vec3 centerTone = toneMapAndSrgb(rawCenter.rgb + centerBloom);
+          vec3 centerLinear = rawCenter.rgb * dfxAo + dfxSsr + centerBloom;
+
+          // Depth of Field (reuse center low-freq Bloom & DepthFX so bokeh loop only samples tDiffuse!)
+          if (uDofEnabled > 0.5) {
+            float linZ = readLinearDepthUber(vUv);
+            float coc = clamp((abs(linZ - uDofFocusDist) - uDofFocalRange * 0.35) / max(0.25, uDofFocalRange), 0.0, 1.0);
+            if (coc > 0.03) {
+              float radiusPx = coc * uDofBlurStrength * 6.5;
+              vec2 radUv = uTexelSize * radiusPx;
+              vec3 dofAcc = centerLinear;
+              float dofW = 1.0;
+              float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+              float tapStep = uMobileFast > 0.5 ? 1.5707963 : 1.0471975;
+              int tapCount = uMobileFast > 0.5 ? 4 : 6;
+              for (int i = 0; i < 6; i++) {
+                if (i >= tapCount) break;
+                float ang = ign * 6.2831853 + float(i) * tapStep;
+                vec2 suv = clamp(vUv + vec2(cos(ang), sin(ang)) * radUv, 0.001, 0.999);
+                vec3 sCol = texture2D(tDiffuse, suv).rgb * dfxAo + dfxSsr + centerBloom;
+                float lum = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
+                float bokehW = 1.0 + smoothstep(0.65, 1.8, lum) * uDofBokehEdge * 1.6;
+                dofAcc += sCol * bokehW;
+                dofW += bokehW;
+              }
+              centerLinear = mix(centerLinear, dofAcc / max(0.0001, dofW), coc);
+            }
+          }
 
           float spd = uMotionBlurEnabled > 0.5 ? length(uBlurVel) * uMotionBlurStrength : 0.0;
           float centerScope = spd >= 0.0006 ? readBlurScope(vUv, rawCenter.a) : 0.0;
 
           if (spd >= 0.0006 && centerScope >= 0.02) {
-            // 4-Tap Stratified Interleaved Gradient Noise (IGN) Motion Blur (replaces heavy 18-fetch loop)
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             vec2 totalSpan = clamp(uBlurVel * uMotionBlurStrength * centerScope, vec2(-0.028), vec2(0.028));
-            vec3 acc = centerTone;
+            vec3 accLinear = centerLinear;
             float wSum = 1.0;
+            vec3 compositeOffset = centerLinear - rawCenter.rgb;
 
             for (int i = 0; i < 4; i++) {
               float fi = ((float(i) + ign) * 0.5) - 1.0;
@@ -473,34 +857,39 @@ export class UberPostPass extends Pass {
               vec4 tapRaw = texture2D(tDiffuse, suv);
               float tapScope = readBlurScope(suv, tapRaw.a);
               float w = (1.15 - abs(fi) * 0.55) * (uBlurScopeMode == 3 ? tapScope : mix(0.25, 1.0, tapScope));
-              vec3 tapBloom = uBloomEnabled > 0.5 ? evalBloom(suv) : vec3(0.0);
-              acc += toneMapAndSrgb(tapRaw.rgb + tapBloom) * w;
+              accLinear += (tapRaw.rgb + compositeOffset) * w;
               wSum += w;
             }
 
-            gl_FragColor = vec4(acc / max(0.0001, wSum), 1.0);
+            gl_FragColor = vec4(toneMapAndSrgb(accLinear / max(0.0001, wSum)), 1.0);
             return;
           }
 
-          // Sharp pixel path: lightweight 4-tap bilinear sub-texel Edge AA replaces standalone FXAAShader pass
-          vec2 e = uTexelSize * 0.5;
-          vec3 nw = toneMapAndSrgb(texture2D(tDiffuse, clamp(vUv + vec2(-e.x, -e.y), 0.001, 0.999)).rgb + centerBloom);
-          vec3 ne = toneMapAndSrgb(texture2D(tDiffuse, clamp(vUv + vec2( e.x, -e.y), 0.001, 0.999)).rgb + centerBloom);
-          vec3 sw = toneMapAndSrgb(texture2D(tDiffuse, clamp(vUv + vec2(-e.x,  e.y), 0.001, 0.999)).rgb + centerBloom);
-          vec3 se = toneMapAndSrgb(texture2D(tDiffuse, clamp(vUv + vec2( e.x,  e.y), 0.001, 0.999)).rgb + centerBloom);
+          // Linear-space contrast Edge AA BEFORE a single toneMapAndSrgb() call (5x fewer ACES + pow ops on mobile!)
+          if (uEdgeAaEnabled > 0.5) {
+            vec2 e = uTexelSize * 0.5;
+            vec3 n0 = texture2D(tDiffuse, clamp(vUv + vec2(-e.x, -e.y), 0.001, 0.999)).rgb;
+            vec3 n1 = texture2D(tDiffuse, clamp(vUv + vec2( e.x, -e.y), 0.001, 0.999)).rgb;
+            vec3 n2 = texture2D(tDiffuse, clamp(vUv + vec2(-e.x,  e.y), 0.001, 0.999)).rgb;
+            vec3 n3 = texture2D(tDiffuse, clamp(vUv + vec2( e.x,  e.y), 0.001, 0.999)).rgb;
 
-          float lC  = dot(centerTone, vec3(0.299, 0.587, 0.114));
-          float lNW = dot(nw, vec3(0.299, 0.587, 0.114));
-          float lNE = dot(ne, vec3(0.299, 0.587, 0.114));
-          float lSW = dot(sw, vec3(0.299, 0.587, 0.114));
-          float lSE = dot(se, vec3(0.299, 0.587, 0.114));
+            const vec3 lW = vec3(0.299, 0.587, 0.114);
+            float lC = dot(rawCenter.rgb, lW);
+            float l0 = dot(n0, lW);
+            float l1 = dot(n1, lW);
+            float l2 = dot(n2, lW);
+            float l3 = dot(n3, lW);
+            float lMin = min(lC, min(min(l0, l1), min(l2, l3)));
+            float lMax = max(lC, max(max(l0, l1), max(l2, l3)));
+            float contrast = (lMax - lMin) / max(0.25, lC + 0.25);
+            float aaWeight = smoothstep(0.08, 0.34, contrast) * 0.56;
+            if (aaWeight > 0.01) {
+              vec3 avgN = (n0 + n1 + n2 + n3) * 0.25;
+              centerLinear = mix(centerLinear, avgN * dfxAo + dfxSsr + centerBloom, aaWeight);
+            }
+          }
 
-          float lMin = min(lC, min(min(lNW, lNE), min(lSW, lSE)));
-          float lMax = max(lC, max(max(lNW, lNE), max(lSW, lSE)));
-          float aaWeight = smoothstep(0.06, 0.28, lMax - lMin) * 0.62;
-          vec3 aaAvg = (nw + ne + sw + se) * 0.25;
-
-          gl_FragColor = vec4(mix(centerTone, aaAvg, aaWeight), 1.0);
+          gl_FragColor = vec4(toneMapAndSrgb(centerLinear), 1.0);
         }
       `,
       depthTest: false,
@@ -519,7 +908,9 @@ export class UberPostPass extends Pass {
 
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
     this.uniforms.tDiffuse.value = readBuffer.texture;
-    this.uniforms.uToneMappingExposure.value = renderer.toneMappingExposure;
+    if (readBuffer.depthTexture) {
+      this.uniforms.tDepth.value = readBuffer.depthTexture;
+    }
 
     if (this.renderToScreen) {
       renderer.setRenderTarget(null);

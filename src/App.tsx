@@ -17,9 +17,9 @@ import {
   DockTab,
   ExperimentalSettings,
   ExtendedPosePreset,
+  FloorGroundingConfig,
   FullStudioSettingsBackup,
   ImportedAudioTrack,
-  JellySnakePhysicsConfig,
   LastUsedResourcesSnapshot,
   LoadedMMDModel,
   ModelPartInfo,
@@ -45,21 +45,28 @@ import {
   UserPhysicsVault,
   VideoExportQuality,
   VmdCameraAdaptConfig,
+  ZipExportConfig,
   ZZZCustomPreset,
   ZZZPhysicsConfig,
 } from './types';
 import { DEFAULT_UI_HUD_SETTINGS, syncUiThemeEffects } from './mmd/UiTheme';
 import { MMDStageEngine } from './mmd/MMDStageEngine';
 import { DEFAULT_PMX_BULLET_CONFIG } from './mmd/PMXBulletPhysicsEngine';
-import { DEFAULT_JELLY_SNAKE_CONFIG } from './mmd/JellySnakePhysicsEngine';
 import {
   DEFAULT_EXPERIMENTAL_SETTINGS,
+  DEFAULT_FLOOR_GROUNDING_CONFIG,
   DEFAULT_STAGE_ADVANCED_CONFIG,
 } from './mmd/StageThemes';
 import {
   DEFAULT_BODY_PROPORTIONS,
   DEFAULT_PER_SHADER_PARAMS,
 } from './mmd/ShaderLibrary';
+import {
+  AdvancedRenderConfig,
+  createDefaultAdvancedRenderConfig,
+  MaterialSlotOverride,
+  MaterialSlotSummary,
+} from './mmd/AdvancedRenderConfig';
 import {
   buildKeyframesFromPresetChain,
   createSimpleRecipeKeyframes,
@@ -69,6 +76,7 @@ import {
 } from './mmd/CameraPresets';
 import {
   DEFAULT_AUTO_LOAD_SETTINGS,
+  DEFAULT_ZIP_EXPORT_CONFIG,
   exportFullSettingsBackupJson,
   exportFullVaultBackupJson,
   hydrateLastUsedResourcesFromIDB,
@@ -77,6 +85,7 @@ import {
   loadInitialStudioAppSettings,
   loadInitialUserVault,
   loadLastUsedResourcesSnapshot,
+  migrateLegacyShaderId,
   parseFullSettingsBackupJson,
   parseFullVaultBackupJson,
   persistStudioAppSettings,
@@ -169,6 +178,9 @@ export default function App() {
   const [vmdCameraAdapt, setVmdCameraAdapt] = useState<VmdCameraAdaptConfig>(
     () => initialStudioRef.current!.vmdCameraAdapt ?? { ...DEFAULT_VMD_CAMERA_ADAPT_CONFIG }
   );
+  const [floorGrounding, setFloorGrounding] = useState<FloorGroundingConfig>(
+    () => initialStudioRef.current!.floorGrounding ?? { ...DEFAULT_FLOOR_GROUNDING_CONFIG }
+  );
   const [deviceOrientation, setDeviceOrientation] = useState<'portrait' | 'landscape'>(() =>
     typeof window !== 'undefined' && window.innerHeight > 0 && window.innerWidth / window.innerHeight < 0.98
       ? 'portrait'
@@ -219,9 +231,6 @@ export default function App() {
   );
   const [pmxBulletPhysics, setPmxBulletPhysics] = useState<PMXBulletPhysicsConfig>(
     () => initialVaultRef.current!.pmxBulletPhysics ?? DEFAULT_PMX_BULLET_CONFIG
-  );
-  const [jellySnakePhysics, setJellySnakePhysics] = useState<JellySnakePhysicsConfig>(
-    () => initialVaultRef.current!.jellySnakePhysics ?? DEFAULT_JELLY_SNAKE_CONFIG
   );
   const [zzzCustomPresets, setZzzCustomPresets] = useState<ZZZCustomPreset[]>(
     () => initialVaultRef.current!.zzzCustomPresets
@@ -303,8 +312,14 @@ export default function App() {
     }
   });
   const [fpsResetTrigger, setFpsResetTrigger] = useState(0);
-  const [cameraCenterMode, setCameraCenterMode] = useState<'model' | 'cast' | 'off'>('model');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const fullscreenZenRef = useRef(false);
   const [uiSettings, setUiSettings] = useState<UiHudSettings>(() => initialStudioRef.current!.uiSettings);
+  const [zipExportConfig, setZipExportConfig] = useState<ZipExportConfig>(
+    () => initialStudioRef.current!.zipExportConfig ?? { ...DEFAULT_ZIP_EXPORT_CONFIG }
+  );
+  const zipExportConfigRef = useRef(zipExportConfig);
+  zipExportConfigRef.current = zipExportConfig;
   const [exportStatus, setExportStatus] = useState('');
   const [importedStageName, setImportedStageName] = useState<string | null>(null);
   const [importedStageVMDName, setImportedStageVMDName] = useState<string | null>(null);
@@ -318,6 +333,11 @@ export default function App() {
   const [experimentalSettings, setExperimentalSettings] = useState<ExperimentalSettings>(
     () => initialStudioRef.current!.experimentalSettings ?? { ...DEFAULT_EXPERIMENTAL_SETTINGS }
   );
+
+  const [advancedRender, setAdvancedRender] = useState<AdvancedRenderConfig>(
+    () => initialStudioRef.current!.advancedRender ?? createDefaultAdvancedRenderConfig()
+  );
+  const [materialSlots, setMaterialSlots] = useState<MaterialSlotSummary[]>([]);
 
   const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>(
     () => initialStudioRef.current!.resolutionPreset ?? 'custom'
@@ -364,6 +384,123 @@ export default function App() {
   useEffect(() => {
     syncUiThemeEffects(uiSettings);
   }, [uiSettings]);
+
+  useEffect(() => {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    const onFsChange = () => {
+      const active = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+      setIsFullscreen(active);
+      if (!active && fullscreenZenRef.current) {
+        fullscreenZenRef.current = false;
+        setZenMode(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const activeFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (activeFs) {
+      try {
+        if (doc.exitFullscreen) {
+          void doc.exitFullscreen().catch(() => {});
+        } else if (doc.webkitExitFullscreen) {
+          doc.webkitExitFullscreen();
+        }
+      } catch {
+        // ignore fullscreen exit error
+      }
+      if (fullscreenZenRef.current) {
+        fullscreenZenRef.current = false;
+        setZenMode(false);
+      }
+      return;
+    }
+
+    const applyHideUiIfWanted = () => {
+      if (uiSettings.quickFullscreenHideUi) {
+        fullscreenZenRef.current = true;
+        setZenMode(true);
+      }
+    };
+
+    const fallbackCinema = () => {
+      if (uiSettings.quickFullscreenAutoZen !== false) {
+        fullscreenZenRef.current = true;
+        setZenMode(true);
+      }
+    };
+
+    let requestedNative = false;
+    try {
+      if (rootEl.requestFullscreen) {
+        requestedNative = true;
+        rootEl
+          .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+          .then(applyHideUiIfWanted)
+          .catch(() => {
+            rootEl
+              .requestFullscreen()
+              .then(applyHideUiIfWanted)
+              .catch(fallbackCinema);
+          });
+      } else if (rootEl.webkitRequestFullscreen) {
+        requestedNative = true;
+        rootEl.webkitRequestFullscreen();
+        applyHideUiIfWanted();
+      }
+    } catch {
+      requestedNative = false;
+    }
+    if (!requestedNative) {
+      fallbackCinema();
+    }
+  }, [uiSettings.quickFullscreenHideUi, uiSettings.quickFullscreenAutoZen]);
+
+  const quickCamTag: '360' | 'M' | 'C' | 'V' =
+    cameraMode === 'vmd'
+      ? 'V'
+      : autoCenterMode === 'active'
+        ? 'M'
+        : autoCenterMode === 'all'
+          ? 'C'
+          : '360';
+
+  const handleCycleQuickCameraMode = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (quickCamTag === '360') {
+      engine.setCameraMode('free360');
+      engine.setAutoCenterMode('active');
+      setCameraMode('free360');
+      setAutoCenterMode('active');
+    } else if (quickCamTag === 'M') {
+      engine.setCameraMode('free360');
+      engine.setAutoCenterMode('all');
+      setCameraMode('free360');
+      setAutoCenterMode('all');
+    } else if (quickCamTag === 'C') {
+      engine.setCameraMode('vmd');
+      setCameraMode('vmd');
+    } else {
+      engine.setCameraMode('free360');
+      engine.setAutoCenterMode('off');
+      setCameraMode('free360');
+      setAutoCenterMode('off');
+    }
+  }, [quickCamTag]);
 
   const syncTimelineDOM = useCallback((t: number, d: number) => {
     if (timeTextRef.current) timeTextRef.current.textContent = formatTime(t);
@@ -422,6 +559,7 @@ export default function App() {
       setBoneOffsets({});
       setMorphValues({});
     }
+    setMaterialSlots(engineRef.current ? engineRef.current.getMaterialSlots(activeId) : []);
   }, []);
 
   const tryAutoApplySavedForSlot = useCallback(async (charId: string) => {
@@ -433,6 +571,9 @@ export default function App() {
     const saved = await getSavedModelChanges(key);
     if (!saved) return;
     engine.applySavedModelState(saved, slot.id);
+    if (slot.id === engine.activeCharacterId) {
+      setMaterialSlots(engine.getMaterialSlots(slot.id));
+    }
     // IMPORTANT: Never overwrite live real-time shaders, backdrop, or jiggle physics sliders
     // when refreshing the page or loading a model so real-time user settings always persist.
     setSaveStatus(`Loaded saved shape/pose for ${saved.modelName}`);
@@ -479,10 +620,10 @@ export default function App() {
     engineRef.current = engine;
     engine.setCameraPresetConfigs(s0.cameraPresets);
     engine.setVmdCameraAdapt(s0.vmdCameraAdapt ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG);
+    engine.setFloorGrounding(s0.floorGrounding ?? DEFAULT_FLOOR_GROUNDING_CONFIG);
     engine.zzzPhysics = zzzPhysicsRef.current;
     engine.secondPhysics = secondPhysicsRef.current;
     engine.pmxBulletPhysics = pmxBulletPhysicsRef.current;
-    engine.jellySnakePhysics = jellySnakePhysicsRef.current;
     engine.setPhysicsEngineMode(physicsEngineModeRef.current);
     engine.setShader(s0.shaderId, s0.shaderSettings[s0.shaderId] ?? DEFAULT_PER_SHADER_PARAMS[s0.shaderId]);
     engine.setBackdrop(s0.backdrop);
@@ -504,6 +645,7 @@ export default function App() {
     engine.setLoopPlayback(s0.loopPlayback ?? true);
     engine.setStageConfig(s0.stageConfig ?? DEFAULT_STAGE_ADVANCED_CONFIG);
     engine.setExperimentalSettings(s0.experimentalSettings ?? DEFAULT_EXPERIMENTAL_SETTINGS);
+    engine.setAdvancedRenderConfig(s0.advancedRender ?? createDefaultAdvancedRenderConfig());
     engine.setCustomResolution(s0.customResolutionScale ?? 0.75, s0.customTargetFps ?? 30);
     engine.setResolutionPreset(s0.resolutionPreset ?? 'custom');
     audioSyncManager.setVolume(s0.audioVolume);
@@ -528,7 +670,6 @@ export default function App() {
       zzzPhysics: zzzPhysicsRef.current,
       secondPhysics: secondPhysicsRef.current,
       pmxBulletPhysics: pmxBulletPhysicsRef.current,
-      jellySnakePhysics: jellySnakePhysicsRef.current,
       zzzCustomPresets: zzzCustomPresetsRef.current,
       secondCustomPresets: secondCustomPresetsRef.current,
     }).then((restored) => {
@@ -539,9 +680,6 @@ export default function App() {
       if (restored.pmxBulletPhysics) {
         setPmxBulletPhysics(restored.pmxBulletPhysics);
       }
-      if (restored.jellySnakePhysics) {
-        setJellySnakePhysics(restored.jellySnakePhysics);
-      }
       setZzzCustomPresets(restored.zzzCustomPresets);
       setSecondCustomPresets(restored.secondCustomPresets);
       setVaultUpdatedAt(restored.updatedAt);
@@ -550,9 +688,6 @@ export default function App() {
         engineRef.current.secondPhysics = restored.secondPhysics;
         if (restored.pmxBulletPhysics) {
           engineRef.current.pmxBulletPhysics = restored.pmxBulletPhysics;
-        }
-        if (restored.jellySnakePhysics) {
-          engineRef.current.jellySnakePhysics = restored.jellySnakePhysics;
         }
         engineRef.current.setPhysicsEngineMode(restored.physicsEngineMode);
       }
@@ -593,6 +728,7 @@ export default function App() {
       setUiSettings(restoredStudio.uiSettings);
       if (restoredStudio.stageConfig) setStageConfig(restoredStudio.stageConfig);
       if (restoredStudio.experimentalSettings) setExperimentalSettings(restoredStudio.experimentalSettings);
+      if (restoredStudio.advancedRender) setAdvancedRender(restoredStudio.advancedRender);
       if (typeof restoredStudio.customResolutionScale === 'number') {
         setCustomResolutionScale(restoredStudio.customResolutionScale);
       }
@@ -601,9 +737,14 @@ export default function App() {
       }
       if (restoredStudio.resolutionPreset) setResolutionPreset(restoredStudio.resolutionPreset);
       if (restoredStudio.vmdCameraAdapt) setVmdCameraAdapt(restoredStudio.vmdCameraAdapt);
+      if (restoredStudio.floorGrounding) setFloorGrounding(restoredStudio.floorGrounding);
       if (restoredStudio.autoLoadSettings) {
         autoLoadSettingsRef.current = restoredStudio.autoLoadSettings;
         setAutoLoadSettings(restoredStudio.autoLoadSettings);
+      }
+      if (restoredStudio.zipExportConfig) {
+        zipExportConfigRef.current = restoredStudio.zipExportConfig;
+        setZipExportConfig(restoredStudio.zipExportConfig);
       }
 
       audioSyncManager.setVolume(restoredStudio.audioVolume);
@@ -629,6 +770,7 @@ export default function App() {
         eng.setAutoOrbit360(restoredStudio.autoOrbit360);
         eng.setCameraPresetConfigs(restoredStudio.cameraPresets);
         if (restoredStudio.vmdCameraAdapt) eng.setVmdCameraAdapt(restoredStudio.vmdCameraAdapt);
+        if (restoredStudio.floorGrounding) eng.setFloorGrounding(restoredStudio.floorGrounding);
         eng.setPerformanceMode(restoredStudio.perfMode);
         eng.setEyeTracking(restoredStudio.eyeTracking);
         eng.setAutoBlink(restoredStudio.autoBlink);
@@ -638,6 +780,7 @@ export default function App() {
         eng.setLoopPlayback(restoredStudio.loopPlayback ?? true);
         if (restoredStudio.stageConfig) eng.setStageConfig(restoredStudio.stageConfig);
         if (restoredStudio.experimentalSettings) eng.setExperimentalSettings(restoredStudio.experimentalSettings);
+        if (restoredStudio.advancedRender) eng.setAdvancedRenderConfig(restoredStudio.advancedRender);
         if (
           typeof restoredStudio.customResolutionScale === 'number' ||
           typeof restoredStudio.customTargetFps === 'number'
@@ -735,15 +878,19 @@ export default function App() {
       uiSettings,
       stageConfig,
       experimentalSettings,
+      advancedRender,
       resolutionPreset,
       customResolutionScale,
       customTargetFps,
       vmdCameraAdapt,
+      floorGrounding,
       autoLoadSettings,
+      zipExportConfig,
     };
     persistStudioAppSettings(snapshot, false);
   }, [
     activeTab,
+    advancedRender,
     audioMuted,
     audioOffset,
     audioVolume,
@@ -781,11 +928,17 @@ export default function App() {
     transparentSnapshot,
     uiSettings,
     vmdCameraAdapt,
+    floorGrounding,
+    zipExportConfig,
   ]);
 
   useEffect(() => {
     engineRef.current?.setVmdCameraAdapt(vmdCameraAdapt);
   }, [vmdCameraAdapt]);
+
+  useEffect(() => {
+    engineRef.current?.setFloorGrounding(floorGrounding);
+  }, [floorGrounding]);
 
   useEffect(() => {
     engineRef.current?.setStageConfig(stageConfig);
@@ -794,6 +947,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setExperimentalSettings(experimentalSettings);
   }, [experimentalSettings]);
+
+  useEffect(() => {
+    engineRef.current?.setAdvancedRenderConfig(advancedRender);
+  }, [advancedRender]);
 
   useEffect(() => {
     engineRef.current?.setCustomResolution(customResolutionScale, customTargetFps);
@@ -912,6 +1069,7 @@ export default function App() {
                 kind: payload.stageKind || 'pmx',
                 buffer: payload.buffer,
                 textures: texMap,
+                extraParts: payload.extraParts,
                 cacheId: payload.id,
               });
               if (isCancelled()) return;
@@ -1187,8 +1345,6 @@ export default function App() {
   secondPhysicsRef.current = secondPhysics;
   const pmxBulletPhysicsRef = useRef(pmxBulletPhysics);
   pmxBulletPhysicsRef.current = pmxBulletPhysics;
-  const jellySnakePhysicsRef = useRef(jellySnakePhysics);
-  jellySnakePhysicsRef.current = jellySnakePhysics;
   const zzzCustomPresetsRef = useRef(zzzCustomPresets);
   zzzCustomPresetsRef.current = zzzCustomPresets;
   const secondCustomPresetsRef = useRef(secondCustomPresets);
@@ -1215,7 +1371,6 @@ export default function App() {
         zzzPhysics: patch.zzzPhysics ?? zzzPhysicsRef.current,
         secondPhysics: patch.secondPhysics ?? secondPhysicsRef.current,
         pmxBulletPhysics: patch.pmxBulletPhysics ?? pmxBulletPhysicsRef.current,
-        jellySnakePhysics: patch.jellySnakePhysics ?? jellySnakePhysicsRef.current,
         zzzCustomPresets: patch.zzzCustomPresets ?? zzzCustomPresetsRef.current,
         secondCustomPresets: patch.secondCustomPresets ?? secondCustomPresetsRef.current,
       };
@@ -1311,6 +1466,7 @@ export default function App() {
           kind: payload.stageKind || 'pmx',
           buffer: payload.buffer,
           textures: texMap,
+          extraParts: payload.extraParts,
           cacheId: entry.id,
         });
         setImportedStageName(engine.getImportedStageName() || payload.name);
@@ -1371,7 +1527,6 @@ export default function App() {
     state.zzzPhysics = zzzPhysicsRef.current;
     state.secondJigglePhysics = secondPhysicsRef.current;
     state.pmxBulletPhysics = pmxBulletPhysicsRef.current;
-    state.jellySnakePhysics = jellySnakePhysicsRef.current;
     const jsonStr = JSON.stringify(state, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1391,8 +1546,9 @@ export default function App() {
     const saved = await getSavedModelChanges(key);
     if (!saved) return;
     engine.applySavedModelState(saved, activeCharIdRef.current);
-    if (saved.shaderId && saved.shaderId in DEFAULT_PER_SHADER_PARAMS) {
-      const safeId = saved.shaderId;
+    const migratedSavedId = migrateLegacyShaderId(saved.shaderId);
+    if (migratedSavedId && migratedSavedId in DEFAULT_PER_SHADER_PARAMS) {
+      const safeId = migratedSavedId;
       const mergedParams: ShaderParams = {
         ...DEFAULT_PER_SHADER_PARAMS[safeId],
         ...(saved.shaderParams || {}),
@@ -1405,6 +1561,7 @@ export default function App() {
       setBackdrop(saved.backdrop);
       engine.setBackdrop(saved.backdrop);
     }
+    setMaterialSlots(engine.getMaterialSlots(activeCharIdRef.current));
     setSaveStatus(`Applied saved shape/pose preset: ${saved.modelName}`);
   }, []);
 
@@ -1729,17 +1886,6 @@ export default function App() {
     [commitVault]
   );
 
-  const handleJellySnakePhysicsChange = useCallback(
-    (cfg: JellySnakePhysicsConfig) => {
-      setJellySnakePhysics(cfg);
-      if (engineRef.current) {
-        engineRef.current.jellySnakePhysics = cfg;
-      }
-      commitVault({ jellySnakePhysics: cfg });
-    },
-    [commitVault]
-  );
-
   const handleZzzCustomPresetsChange = useCallback(
     (list: ZZZCustomPreset[]) => {
       setZzzCustomPresets(list);
@@ -1764,7 +1910,6 @@ export default function App() {
       zzzPhysics: zzzPhysicsRef.current,
       secondPhysics: secondPhysicsRef.current,
       pmxBulletPhysics: pmxBulletPhysicsRef.current,
-      jellySnakePhysics: jellySnakePhysicsRef.current,
       zzzCustomPresets: zzzCustomPresetsRef.current,
       secondCustomPresets: secondCustomPresetsRef.current,
     };
@@ -1789,7 +1934,6 @@ export default function App() {
       zzzPhysics: zzzPhysicsRef.current,
       secondPhysics: secondPhysicsRef.current,
       pmxBulletPhysics: pmxBulletPhysicsRef.current,
-      jellySnakePhysics: jellySnakePhysicsRef.current,
       zzzCustomPresets: zzzCustomPresetsRef.current,
       secondCustomPresets: secondCustomPresetsRef.current,
       studioSettings: {
@@ -1829,15 +1973,19 @@ export default function App() {
         uiSettings,
         stageConfig,
         experimentalSettings,
+        advancedRender,
         resolutionPreset,
         customResolutionScale,
         customTargetFps,
         vmdCameraAdapt,
+        floorGrounding,
         autoLoadSettings,
+        zipExportConfig,
       },
     };
   }, [
     activeTab,
+    advancedRender,
     audioMuted,
     audioOffset,
     audioVolume,
@@ -1869,6 +2017,8 @@ export default function App() {
     studioBeatEnabled,
     uiSettings,
     vmdCameraAdapt,
+    floorGrounding,
+    zipExportConfig,
   ]);
 
   const handleSaveAllSettingsNow = useCallback(() => {
@@ -1910,9 +2060,6 @@ export default function App() {
       if (restored.pmxBulletPhysics) {
         setPmxBulletPhysics(restored.pmxBulletPhysics);
       }
-      if (restored.jellySnakePhysics) {
-        setJellySnakePhysics(restored.jellySnakePhysics);
-      }
       setZzzCustomPresets(restored.zzzCustomPresets);
       setSecondCustomPresets(restored.secondCustomPresets);
       setVaultUpdatedAt(restored.updatedAt);
@@ -1924,9 +2071,6 @@ export default function App() {
         eng.secondPhysics = restored.secondPhysics;
         if (restored.pmxBulletPhysics) {
           eng.pmxBulletPhysics = restored.pmxBulletPhysics;
-        }
-        if (restored.jellySnakePhysics) {
-          eng.jellySnakePhysics = restored.jellySnakePhysics;
         }
         eng.setPhysicsEngineMode(restored.physicsEngineMode);
       }
@@ -1966,11 +2110,14 @@ export default function App() {
         setUiSettings(s.uiSettings);
         if (s.stageConfig) setStageConfig(s.stageConfig);
         if (s.experimentalSettings) setExperimentalSettings(s.experimentalSettings);
+        if (s.advancedRender) setAdvancedRender(s.advancedRender);
         if (typeof s.customResolutionScale === 'number') setCustomResolutionScale(s.customResolutionScale);
         if (typeof s.customTargetFps === 'number') setCustomTargetFps(s.customTargetFps);
         if (s.resolutionPreset) setResolutionPreset(s.resolutionPreset);
         if (s.vmdCameraAdapt) setVmdCameraAdapt(s.vmdCameraAdapt);
+        if (s.floorGrounding) setFloorGrounding(s.floorGrounding);
         if (s.autoLoadSettings) setAutoLoadSettings(s.autoLoadSettings);
+        if (s.zipExportConfig) setZipExportConfig(s.zipExportConfig);
 
         audioSyncManager.setVolume(s.audioVolume);
         audioSyncManager.setMuted(s.audioMuted);
@@ -1992,6 +2139,7 @@ export default function App() {
           eng.setAutoOrbit360(s.autoOrbit360);
           eng.setCameraPresetConfigs(s.cameraPresets);
           if (s.vmdCameraAdapt) eng.setVmdCameraAdapt(s.vmdCameraAdapt);
+          if (s.floorGrounding) eng.setFloorGrounding(s.floorGrounding);
           eng.setPerformanceMode(s.perfMode);
           eng.setEyeTracking(s.eyeTracking);
           eng.setAutoBlink(s.autoBlink);
@@ -2001,6 +2149,7 @@ export default function App() {
           eng.setLoopPlayback(s.loopPlayback ?? true);
           if (s.stageConfig) eng.setStageConfig(s.stageConfig);
           if (s.experimentalSettings) eng.setExperimentalSettings(s.experimentalSettings);
+          if (s.advancedRender) eng.setAdvancedRenderConfig(s.advancedRender);
           if (typeof s.customResolutionScale === 'number' || typeof s.customTargetFps === 'number') {
             eng.setCustomResolution(s.customResolutionScale ?? 0.75, s.customTargetFps ?? 30);
           }
@@ -2023,7 +2172,6 @@ export default function App() {
         zzzPhysics: zzzPhysicsRef.current,
         secondPhysics: secondPhysicsRef.current,
         pmxBulletPhysics: pmxBulletPhysicsRef.current,
-        jellySnakePhysics: jellySnakePhysicsRef.current,
         zzzCustomPresets: zzzCustomPresetsRef.current,
         secondCustomPresets: secondCustomPresetsRef.current,
       };
@@ -2034,9 +2182,6 @@ export default function App() {
       if (restored.pmxBulletPhysics) {
         setPmxBulletPhysics(restored.pmxBulletPhysics);
       }
-      if (restored.jellySnakePhysics) {
-        setJellySnakePhysics(restored.jellySnakePhysics);
-      }
       setZzzCustomPresets(restored.zzzCustomPresets);
       setSecondCustomPresets(restored.secondCustomPresets);
       setVaultUpdatedAt(restored.updatedAt);
@@ -2045,9 +2190,6 @@ export default function App() {
         engineRef.current.secondPhysics = restored.secondPhysics;
         if (restored.pmxBulletPhysics) {
           engineRef.current.pmxBulletPhysics = restored.pmxBulletPhysics;
-        }
-        if (restored.jellySnakePhysics) {
-          engineRef.current.jellySnakePhysics = restored.jellySnakePhysics;
         }
         engineRef.current.setPhysicsEngineMode(restored.physicsEngineMode);
       }
@@ -2081,6 +2223,30 @@ export default function App() {
     setShaderId(id);
     setShaderSettings((prev) => ({ ...prev, [id]: resetParams }));
     engineRef.current?.setShader(id, resetParams);
+  }, []);
+
+  const handleMaterialSlotOverride = useCallback(
+    (materialIndex: number, patch: Partial<MaterialSlotOverride>) => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      eng.setMaterialSlotOverride(materialIndex, patch, activeCharIdRef.current);
+      setMaterialSlots(eng.getMaterialSlots(activeCharIdRef.current));
+    },
+    []
+  );
+
+  const handleResetMaterialOverrides = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.resetMaterialOverrides(activeCharIdRef.current);
+    setMaterialSlots(eng.getMaterialSlots(activeCharIdRef.current));
+  }, []);
+
+  const handleAutoDetectMaterialRoles = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.autoDetectMaterialRoles(activeCharIdRef.current);
+    setMaterialSlots(eng.getMaterialSlots(activeCharIdRef.current));
   }, []);
 
   const handleBackdropChange = useCallback((b: StageBackdrop) => {
@@ -2251,10 +2417,14 @@ export default function App() {
     setExportStatus('Saved PNG snapshot to device.');
   }, []);
 
+  const handleResetZipExportConfig = useCallback(() => {
+    setZipExportConfig({ ...DEFAULT_ZIP_EXPORT_CONFIG });
+  }, []);
+
   const handleDownloadAPKBundle = useCallback(async () => {
     setExportStatus('Compiling offline FreeWebToAPK HTML5 bundle...');
     try {
-      const { fileCount, sizeBytes } = await downloadFreeWebToAPKBundle();
+      const { fileCount, sizeBytes } = await downloadFreeWebToAPKBundle(zipExportConfigRef.current);
       const mb = (sizeBytes / (1024 * 1024)).toFixed(2);
       setExportStatus(`FreeWebToAPK .ZIP ready (${fileCount} compiled files, ${mb} MB) — upload directly to FreeWebToAPK.`);
     } catch (err) {
@@ -2263,21 +2433,25 @@ export default function App() {
   }, []);
 
   const handleDownloadSourceZip = useCallback(async () => {
-    setExportStatus('Packaging WebFreeAPK-ready .zip + full source/ folder...');
+    setExportStatus('Packaging WebFreeAPK-ready .zip + latest live source/ folder...');
     try {
-      const { fileCount, sizeBytes } = await downloadFullSourceZip();
+      const cfg = zipExportConfigRef.current;
+      const snapshotJson = cfg.autoExportCurrentSettings
+        ? exportFullSettingsBackupJson(buildCurrentFullBackup())
+        : undefined;
+      const { fileCount, sizeBytes } = await downloadFullSourceZip(cfg, snapshotJson);
       const mb = (sizeBytes / (1024 * 1024)).toFixed(2);
-      setExportStatus(`Source .ZIP ready (${fileCount} files, ${mb} MB, compiled root + source/).`);
+      setExportStatus(`Source .ZIP ready (${fileCount} files, ${mb} MB, live workspace archive).`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : 'Failed to package source zip.');
     }
-  }, []);
+  }, [buildCurrentFullBackup]);
 
   const handleDownloadShadersPack = useCallback(async () => {
     setExportStatus('Packaging standalone [SHADERS] Feature Pack .zip...');
     try {
-      const { fileCount } = await downloadShadersFeaturePackZip();
-      setExportStatus(`Shaders Feature Pack .ZIP ready (${fileCount} shader files + FEATURE_MANIFEST.md).`);
+      const { fileCount } = await downloadShadersFeaturePackZip(zipExportConfigRef.current);
+      setExportStatus(`Shaders Feature Pack .ZIP ready (${fileCount} latest shader & render files).`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : 'Failed to package shaders feature pack.');
     }
@@ -2286,8 +2460,8 @@ export default function App() {
   const handleDownloadStagesPack = useCallback(async () => {
     setExportStatus('Packaging standalone [STAGES] Dual Feature Pack (Kawaii + Modular) .zip...');
     try {
-      const { fileCount } = await downloadStagesFeaturePackZip();
-      setExportStatus(`Stages Feature Pack .ZIP ready (${fileCount} stage files + textures + FEATURE_MANIFEST.md).`);
+      const { fileCount } = await downloadStagesFeaturePackZip(zipExportConfigRef.current);
+      setExportStatus(`Stages Feature Pack .ZIP ready (${fileCount} latest stage files + textures).`);
     } catch (err) {
       setExportStatus(err instanceof Error ? err.message : 'Failed to package stages feature pack.');
     }
@@ -2531,6 +2705,17 @@ export default function App() {
     engineRef.current?.setVmdCameraAdapt(reset);
   }, []);
 
+  const handleFloorGroundingChange = useCallback((cfg: FloorGroundingConfig) => {
+    setFloorGrounding(cfg);
+    engineRef.current?.setFloorGrounding(cfg);
+  }, []);
+
+  const handleResetFloorGrounding = useCallback(() => {
+    const reset = { ...DEFAULT_FLOOR_GROUNDING_CONFIG };
+    setFloorGrounding(reset);
+    engineRef.current?.setFloorGrounding(reset);
+  }, []);
+
   const handleUploadDefault = useCallback((files: FileList | File[]) => handleUploadFiles(files), [handleUploadFiles]);
 
   const handleTriggerImpulse = useCallback((target: TapJiggleZone) => {
@@ -2772,97 +2957,150 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom-Left Quick Actions: Bounce (Heart) + Camera Center Mode (Nikon) + Reset Camera */}
-      {!zenMode && (
+      {/* Quick Actions Stack: Fullscreen + Bounce (Love) + Camera Mode (360 / M / C / V) + Reset Camera */}
+      {!zenMode && uiSettings.quickHudVisible !== false && (
         <div
           style={{
-            transform: `scale(${uiSettings.hudScale})`,
-            left: 'max(6px, env(safe-area-inset-left, 6px))',
+            transform: `scale(${(uiSettings.hudScale ?? 1) * (uiSettings.quickHudIconScale ?? 1)})`,
+            opacity: uiSettings.quickHudOpacity ?? 0.96,
+            gap: `${uiSettings.quickHudButtonGap ?? 10}px`,
+            ...(uiSettings.quickHudSide === 'right'
+              ? { right: 'max(6px, env(safe-area-inset-right, 6px))' }
+              : { left: 'max(6px, env(safe-area-inset-left, 6px))' }),
             bottom:
-              cameraMode === 'free360' && showFreeViewHud
-                ? 'calc(max(8px, env(safe-area-inset-bottom, 8px)) + 44px)'
-                : 'max(8px, env(safe-area-inset-bottom, 8px))',
+              uiSettings.quickHudSide !== 'right' && cameraMode === 'free360' && showFreeViewHud
+                ? `calc(max(8px, env(safe-area-inset-bottom, 8px)) + ${44 + (uiSettings.quickHudBottomOffset ?? 0)}px)`
+                : `calc(max(8px, env(safe-area-inset-bottom, 8px)) + ${uiSettings.quickHudBottomOffset ?? 0}px)`,
           }}
-          className="fixed md:!bottom-3 md:left-2 z-20 flex flex-col items-stretch gap-2.5 pointer-events-none origin-bottom-left"
+          className={`fixed md:!bottom-3 z-20 flex flex-col items-stretch pointer-events-none ${
+            uiSettings.quickHudSide === 'right' ? 'md:right-2 origin-bottom-right' : 'md:left-2 origin-bottom-left'
+          }`}
         >
-          {/* Jiggle Bounce Love Heart Icon Button */}
-          <button
-            onClick={() => handleTriggerImpulse('all')}
-            className="hud-neon-icon-btn hud-neon-pink pointer-events-auto p-1.5 transition-transform active:scale-90"
-            title="Trigger Jiggle Physics Bounce"
-          >
-            <NeonOutlineIcon
-              renderIcon={(cls, sw) => (
-                <svg
-                  className={cls}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={sw}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-                </svg>
-              )}
-            />
-          </button>
+          {/* Fullscreen Cinema View Button (Above Love) */}
+          {uiSettings.quickFullscreenBtn !== false && (
+            <button
+              onClick={handleToggleFullscreen}
+              className="hud-neon-icon-btn pointer-events-auto p-1.5 transition-transform active:scale-90"
+              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen View'}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen View'}
+            >
+              <NeonOutlineIcon
+                renderIcon={(cls, sw) =>
+                  isFullscreen ? (
+                    <svg
+                      className={cls}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={sw}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M4 9h4a1 1 0 0 0 1-1V4" />
+                      <path d="M20 9h-4a1 1 0 0 1-1-1V4" />
+                      <path d="M4 15h4a1 1 0 0 1 1 1v4" />
+                      <path d="M20 15h-4a1 1 0 0 0-1 1v4" />
+                      <circle cx="12" cy="12" r="1.6" />
+                    </svg>
+                  ) : (
+                    <svg
+                      className={cls}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={sw}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M8 3H4.5A1.5 1.5 0 0 0 3 4.5V8" />
+                      <path d="M16 3h3.5A1.5 1.5 0 0 1 21 4.5V8" />
+                      <path d="M8 21H4.5A1.5 1.5 0 0 1 3 19.5V16" />
+                      <path d="M16 21h3.5a1.5 1.5 0 0 0 1.5-1.5V16" />
+                      <path d="M3.5 3.5L8.5 8.5" />
+                      <path d="M20.5 3.5L15.5 8.5" />
+                      <path d="M3.5 20.5L8.5 15.5" />
+                      <path d="M20.5 20.5L15.5 15.5" />
+                      <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
+                    </svg>
+                  )
+                }
+              />
+            </button>
+          )}
 
-          {/* Camera Center Mode Button (Nikon Camera Icon) - Cycles: Center Model -> Center Cast -> Center Off */}
-          <button
-            onClick={() => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              const next =
-                cameraCenterMode === 'model'
-                  ? 'cast'
-                  : cameraCenterMode === 'cast'
-                    ? 'off'
-                    : 'model';
-              setCameraCenterMode(next);
-              if (next === 'model') {
-                engine.setAutoCenterMode('active');
-              } else if (next === 'cast') {
-                engine.setAutoCenterMode('all');
-              } else {
-                engine.setAutoCenterMode('off');
-              }
-            }}
-            className="hud-neon-icon-btn hud-neon-amber pointer-events-auto p-1.5 transition-transform active:scale-90 relative"
-            title={`Camera Center Mode: ${cameraCenterMode.toUpperCase()} (Tap to switch)`}
-          >
-            {/* Hollow Outline DSLR Camera Icon */}
-            <NeonOutlineIcon
-              renderIcon={(cls, sw) => (
-                <svg
-                  className={cls}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={sw}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-                  <circle cx="12" cy="13" r="3.2" />
-                </svg>
-              )}
-            />
-            <span className="absolute -top-1 -right-1 text-[8px] font-bold hud-neon-icon-tag">
-              {cameraCenterMode === 'model' ? 'M' : cameraCenterMode === 'cast' ? 'C' : 'OFF'}
-            </span>
-          </button>
+          {/* Jiggle Bounce Love Heart Icon Button */}
+          {uiSettings.quickBounceBtn !== false && (
+            <button
+              onClick={() => handleTriggerImpulse('all')}
+              className="hud-neon-icon-btn hud-neon-pink pointer-events-auto p-1.5 transition-transform active:scale-90"
+              title="Trigger Jiggle Physics Bounce"
+            >
+              <NeonOutlineIcon
+                renderIcon={(cls, sw) => (
+                  <svg
+                    className={cls}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={sw}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                  </svg>
+                )}
+              />
+            </button>
+          )}
+
+          {/* Camera Mode Quick Switcher (DSLR Icon) - Cycles: 360 -> M (Model) -> C (Center All) -> V (VMD) */}
+          {uiSettings.quickCameraModeBtn !== false && (
+            <button
+              onClick={handleCycleQuickCameraMode}
+              className={`hud-neon-icon-btn pointer-events-auto p-1.5 transition-transform active:scale-90 relative ${
+                quickCamTag === 'V' ? '' : 'hud-neon-amber'
+              }`}
+              title={`Camera Mode: ${quickCamTag === '360' ? '360 Free Views' : quickCamTag === 'M' ? 'Center Model' : quickCamTag === 'C' ? 'Center All' : 'VMD Camera Motion'}`}
+            >
+              {/* Hollow Outline DSLR Camera Icon */}
+              <NeonOutlineIcon
+                renderIcon={(cls, sw) => (
+                  <svg
+                    className={cls}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={sw}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                    <circle cx="12" cy="13" r="3.2" />
+                  </svg>
+                )}
+              />
+              <span
+                className={`absolute -top-1 -right-1.5 font-bold leading-none hud-neon-icon-tag ${
+                  quickCamTag === '360' ? 'text-[7.5px] tracking-tighter' : 'text-[8.5px]'
+                }`}
+              >
+                {quickCamTag}
+              </span>
+            </button>
+          )}
 
           {/* Reset Camera Icon Button */}
-          <button
-            onClick={handleResetCamera}
-            className="hud-neon-icon-btn pointer-events-auto p-1.5 transition-transform active:scale-90"
-            title="Reset Camera View"
-          >
-            <NeonOutlineIcon
-              renderIcon={(cls, sw) => <RotateCcw className={cls} strokeWidth={sw} />}
-            />
-          </button>
+          {uiSettings.quickResetCamBtn !== false && (
+            <button
+              onClick={handleResetCamera}
+              className="hud-neon-icon-btn pointer-events-auto p-1.5 transition-transform active:scale-90"
+              title="Reset Camera View"
+            >
+              <NeonOutlineIcon
+                renderIcon={(cls, sw) => <RotateCcw className={cls} strokeWidth={sw} />}
+              />
+            </button>
+          )}
         </div>
       )}
 
@@ -2943,6 +3181,9 @@ export default function App() {
           onClearCameraVMD={handleClearCameraVMD}
           onVmdCameraAdaptChange={handleVmdCameraAdaptChange}
           onResetVmdCameraAdapt={handleResetVmdCameraAdapt}
+          floorGrounding={floorGrounding}
+          onFloorGroundingChange={handleFloorGroundingChange}
+          onResetFloorGrounding={handleResetFloorGrounding}
           audioTrack={audioTrack}
           audioMuted={audioMuted}
           onToggleMute={handleToggleMute}
@@ -3007,7 +3248,6 @@ export default function App() {
           zzzPhysics={zzzPhysics}
           secondPhysics={secondPhysics}
           pmxBulletPhysics={pmxBulletPhysics}
-          jellySnakePhysics={jellySnakePhysics}
           pmxBulletStats={renderStats.pmxBulletStats}
           zzzCustomPresets={zzzCustomPresets}
           secondCustomPresets={secondCustomPresets}
@@ -3018,7 +3258,6 @@ export default function App() {
           onZzzPhysicsChange={handleZzzPhysicsChange}
           onSecondPhysicsChange={handleSecondPhysicsChange}
           onPmxBulletPhysicsChange={handlePmxBulletPhysicsChange}
-          onJellySnakePhysicsChange={handleJellySnakePhysicsChange}
           onTriggerImpulse={handleTriggerImpulse}
           onExportVaultBackup={handleExportVaultBackup}
           onImportVaultBackup={handleImportVaultBackup}
@@ -3041,6 +3280,12 @@ export default function App() {
           onToggleFog={handleToggleFog}
           showFreeViewHud={showFreeViewHud}
           onToggleFreeViewHud={handleToggleFreeViewHud}
+          advancedRender={advancedRender}
+          onAdvancedRenderChange={setAdvancedRender}
+          materialSlots={materialSlots}
+          onMaterialSlotOverride={handleMaterialSlotOverride}
+          onResetMaterialOverrides={handleResetMaterialOverrides}
+          onAutoDetectMaterialRoles={handleAutoDetectMaterialRoles}
           showSkeleton={showSkeleton}
           onToggleSkeleton={handleToggleSkeleton}
           eyeTracking={eyeTracking}
@@ -3083,6 +3328,9 @@ export default function App() {
           showFloatingFps={showFloatingFps}
           onToggleFloatingFps={handleToggleFloatingFps}
           onResetFloatingFpsPos={handleResetFloatingFpsPos}
+          zipExportConfig={zipExportConfig}
+          onZipExportConfigChange={setZipExportConfig}
+          onResetZipExportConfig={handleResetZipExportConfig}
           stageConfig={stageConfig}
           onStageConfigChange={setStageConfig}
           experimentalSettings={experimentalSettings}
@@ -3166,7 +3414,10 @@ export default function App() {
       {/* Completely Invisible Top-Left Tap Zone to Restore UI from Screen Recording Hide Mode */}
       {zenMode && (
         <button
-          onClick={() => setZenMode(false)}
+          onClick={() => {
+            fullscreenZenRef.current = false;
+            setZenMode(false);
+          }}
           aria-label="Unhide UI"
           title="Tap top-left to unhide UI"
           style={{

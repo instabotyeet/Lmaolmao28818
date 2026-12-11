@@ -14,6 +14,7 @@ export interface StoredAssetPayload {
   mimeType: string;
   buffer?: ArrayBuffer;
   blob?: Blob;
+  extraParts?: { name: string; kind: 'glb' | 'obj' | 'pmx' | 'x'; buffer: ArrayBuffer }[];
   textures?: { path: string; mimeType: string; buffer: ArrayBuffer }[];
   sizeBytes?: number;
   createdAt: number;
@@ -45,6 +46,7 @@ function computePayloadSize(item: StoredAssetPayload): number {
   }
   return (
     (item.blob?.size || item.buffer?.byteLength || 0) +
+    (item.extraParts?.reduce((acc, p) => acc + (p.buffer?.byteLength || 0), 0) || 0) +
     (item.textures?.reduce((acc, t) => acc + (t.buffer?.byteLength || 0), 0) || 0)
   );
 }

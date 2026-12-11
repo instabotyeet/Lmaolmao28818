@@ -693,11 +693,11 @@ How they are used:
   and 2.5D crowd silhouettes procedurally via CanvasTexture + GLSL shaders.
 `;
 
-export const STAGE_PACK_FEATURE_MANIFEST_MD = `# Feature Manifest — [STAGES] Dual Standalone Feature Pack (360° Kawaii + Modular)
+export const STAGE_PACK_FEATURE_MANIFEST_MD = `# Feature Manifest — [STAGES] Dual Standalone Feature Pack (360° Kawaii + Modular + PMX/.x/StageVMD)
 
-This package contains **both** stage engines and the Stages UI from MMD Studio, extracted as a clean, drop-in TypeScript / React / Three.js feature module:
+This package contains **both** stage engines, PMX / DirectX (.x) stage loaders, Stage VMD morph/light support, and the Stages UI from MMD Studio, extracted directly from the live workspace:
 1. **360° Kawaii Stages (\`KawaiiStageEngine\`)** — 10 panoramic 360° sky-dome themes, gooseneck neon road lamps, idol lounge benches, animated outline groove fire & comet orbs, spotlight floor shader, and drifting ground mist.
-2. **Modular Studio Stages (\`StageBuilder\` + \`StageThemes\`)** — 100 golden-angle generated stage themes, 5 polygon floor shapes, 5 floor materials (including planar \`Reflector\` mirror floor), customizable walls & ceilings, rising twinkle particles, 2.5D cheering crowd silhouettes, and custom 3D stage prop import (\`.glb\`, \`.gltf\`, \`.obj\`, \`.zip\`).
+2. **Modular Studio Stages (\`StageBuilder\` + \`StageThemes\`)** — 100 golden-angle generated stage themes, 5 polygon floor shapes, 5 floor materials (including planar \`Reflector\` mirror floor), customizable walls & ceilings, rising twinkle particles, 2.5D cheering crowd silhouettes, Stage AutoLuminous HDR bloom, and custom 3D stage prop import (\`.glb\`, \`.gltf\`, \`.obj\`, \`.pmx\`, \`.pmd\`, \`.x\`, \`.zip\`).
 
 ---
 
@@ -718,28 +718,17 @@ This package contains **both** stage engines and the Stages UI from MMD Studio, 
 
 ## 2. Exported Files & Roles
 
-- \`src/mmd/KawaiiStageEngine.ts\`
-  360° Kawaii panoramic stage engine (10 themes, sky dome GLSL shader, instanced gooseneck lamps + sway, neon benches, flame outline groove + chasing comet orbs, spotlight floor shader, GPU floating hearts/petals/sparkles).
-- \`src/mmd/StageDecorGeometry.ts\`
-  Procedural merged BufferGeometry builder for kawaii Victorian-idol gooseneck road lamps, neon benches, and closed/open comet orb spline paths.
-- \`src/mmd/StageBuilder.ts\`
-  Zero-lag Modular Studio stage engine supporting polygon geometry (\`square\`, \`triangle\`, \`circle\`, \`hexagon\`, \`octagon\`), planar mirror \`Reflector\`, walls, ceilings, groovy floor fog, 240-particle pooled twinkle emitter, 2.5D instanced crowd silhouettes, and \`.glb\`/\`.obj\` stage prop loader.
-- \`src/mmd/StageThemes.ts\`
-  Generates all 100 distinct \`ALL_STAGE_THEMES\` presets plus \`DEFAULT_STAGE_ADVANCED_CONFIG\` and \`DEFAULT_CROWD_CONFIG\`.
-- \`src/mmd/StageEngineHook.ts\`
-  Lightweight standalone Three.js controller (\`DualStageEngineController\`) uniting both \`KawaiiStageEngine\` and \`StageBuilder\` behind a single \`setStageConfig\`, \`loadImportedStageAsset\`, and \`update\` API.
-- \`src/mmd/StageImporter.ts\`
-  Standalone \`processStageImportFiles(fileList)\` parser for \`.glb\`, \`.gltf\`, \`.obj\`, and \`.zip\` stage props.
-- \`src/components/dock/StagesTab.tsx\`
-  Full React UI panel switching seamlessly between **360° Kawaii Stages** and **Modular Studio (100)** + custom 3D stage prop upload & Experimental Stage Shader Applier toggle.
-- \`src/components/dock/SliderRow.tsx\` & \`src/mmd/UiTheme.ts\`
-  Touch-safe custom slider row and slider drag-lock helper used by \`StagesTab\`.
-- \`src/types.ts\`
-  Strictly scoped TypeScript interfaces and defaults (\`StageAdvancedConfig\`, \`StageProperties\`, \`DEFAULT_STAGE_PROPERTIES\`, \`StageThemeConfig\`, \`CrowdSilhouetteConfig\`, \`ImportedStageAsset\`).
-- \`src/styles/stage-ui.css\`
-  Minimal CSS utility classes (\`.neon-ui\`, \`.neon-cyan\`, \`.neon-pink\`, \`.neon-green\`, \`.studio-slider\`, \`.studio-hscroll\`) styled by \`StagesTab\` and \`SliderRow\`.
-- \`src/assets/images/*.jpg\`
-  All 7 neon outline/particle textures bundled with \`KawaiiStageEngine\`.
+- \`src/mmd/KawaiiStageEngine.ts\` — 360° Kawaii panoramic stage engine (10 themes + sky dome + outline groove).
+- \`src/mmd/StageDecorGeometry.ts\` — Procedural gooseneck lamps, neon benches, and comet spline geometry.
+- \`src/mmd/StageBuilder.ts\` — Modular Studio stage engine (100 themes, mirror floors, crowd, PMX/.x/GLB/OBJ stage props, Stage VMD + morphs).
+- \`src/mmd/StageThemes.ts\` — 100 \`ALL_STAGE_THEMES\` presets + \`DEFAULT_STAGE_ADVANCED_CONFIG\` & \`DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG\`.
+- \`src/mmd/PMXParser.ts\`, \`src/mmd/DirectXLoader.ts\`, \`src/mmd/VMDParser.ts\`, \`src/mmd/AutoTranslator.ts\` — Live parsers for custom \`.pmx\`/\`.x\` stages & Stage VMD animation.
+- \`src/mmd/ShaderLibrary.ts\` & \`src/mmd/AdvancedRenderConfig.ts\` — Stage AutoLuminous shaders and material slot config.
+- \`src/mmd/StageEngineHook.ts\` — Standalone \`DualStageEngineController\`.
+- \`src/mmd/StageImporter.ts\` — Standalone \`processStageImportFiles\` for \`.glb\`, \`.gltf\`, \`.obj\`, \`.pmx\`, \`.zip\`.
+- \`src/components/dock/StagesTab.tsx\`, \`SliderRow.tsx\`, \`UiTheme.ts\` — Live UI components.
+- \`src/types.ts\` — Live workspace TypeScript interfaces.
+- \`src/assets/images/*.jpg\` — All 7 neon outline/particle textures bundled with \`KawaiiStageEngine\`.
 
 ---
 
@@ -812,28 +801,12 @@ const [locked, setLocked] = useState(false);
 `;
 
 /**
- * Adapts the live src/mmd/StageBuilder.ts source string for the standalone Stages Feature Pack
- * so it has zero external dependencies on PMXParser, ShaderLibrary, or AssetImporter.
+ * Adapts live src/mmd/StageBuilder.ts so its AssetImporter type reference resolves to ./StageImporter
+ * inside the standalone Stages Feature Pack while keeping PMX, DirectX (.x), VMD, and StageAutoLuminous intact.
  */
 export function adaptStageBuilderForPack(rawSource: string): string {
-  return rawSource
-    .replace(
-      /\r?\nimport\s*\{\s*parsePMXOrPMD\s*\}\s*from\s*'\.\/PMXParser';\s*\r?\n\s*import\s*\{\s*createGlobalShaderUniforms\s*\}\s*from\s*'\.\/ShaderLibrary';\s*\r?\n\s*import\s+type\s*\{\s*ImportedStageAsset\s*\}\s*from\s*'\.\/AssetImporter';/,
-      ''
-    )
-    .replace(
-      /import\s*\{[\s\S]*?\}\s*from\s*'\.\.\/types';/,
-      (match) =>
-        match.includes('ImportedStageAsset')
-          ? match
-          : match.replace('StageParticleType,', 'ImportedStageAsset,\n  StageParticleType,')
-    )
-    .replace(
-      /async loadImportedStage\(asset: ImportedStageAsset\): Promise<string> \{/,
-      `async loadImportedStage(\n    asset: ImportedStageAsset,\n    pmxStageParser?: (asset: ImportedStageAsset) => THREE.Object3D\n  ): Promise<string> {`
-    )
-    .replace(
-      /\}\s*else\s*\{\s*\r?\n\s*const u = createGlobalShaderUniforms\(\);\s*\r?\n\s*const m = parsePMXOrPMD\(asset\.buffer, asset\.name, asset\.textures, u\);\s*\r?\n\s*loadedObj = m\.root;\s*\r?\n\s*\}/,
-      `} else if (pmxStageParser) {\n      loadedObj = pmxStageParser(asset);\n    } else {\n      throw new Error('PMX/PMD stage prop requires an optional pmxStageParser callback in standalone Stages Pack.');\n    }`
-    );
+  return rawSource.replace(
+    /import\s+type\s*\{\s*ImportedStageAsset\s*\}\s*from\s*'\.\/AssetImporter';/g,
+    `import type { ImportedStageAsset } from './StageImporter';`
+  );
 }

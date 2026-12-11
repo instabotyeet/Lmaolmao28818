@@ -1,14 +1,14 @@
 import * as THREE from 'three';
+import type {
+  AdvancedRenderConfig,
+  MaterialRole,
+  MaterialSlotOverride,
+} from './mmd/AdvancedRenderConfig';
 
 export type ShaderId =
+  | 'matte'
   | 'metallic'
-  | 'toon'
-  | 'simple_anime'
-  | 'dlss5'
-  | 'ue5_pbr'
-  | 'bodycam'
-  | 'wet_clearcoat'
-  | 'rtx_studio';
+  | 'blender_wet_sugarcoat';
 
 export interface ShaderPresetInfo {
   id: ShaderId;
@@ -20,6 +20,7 @@ export interface ShaderPresetInfo {
 }
 
 export interface ShaderParams {
+  // Shared Studio Lighting & Color Controls
   saturation: number;
   contrast: number;
   lightAzimuth: number;
@@ -28,27 +29,33 @@ export interface ShaderParams {
   rimIntensity: number;
   glossiness: number;
   specularIntensity: number;
-  // Metallic Shader settings
-  metallic: number;
-  // Toon Shader settings
-  toonSteps: number;          // 2 to 5 cel bands
-  toonSoftness: number;       // 0.01 to 0.25 band edge feather
-  shadowDepth: number;        // shadow tint / darkness
-  // Simple Anime Shader settings
-  animeWarmth: number;        // 0.0 to 1.5 warm skin/fill lift
-  animeHairSpec: number;      // 0.0 to 1.8 anime specular ribbon
-  // DLSS5 Shader settings
-  dlssSharpness: number;      // 0.0 to 1.5 micro-detail clarity
-  dlssClarity: number;        // 0.0 to 1.5 local contrast & crispness
-  dlssSkinGlow: number;       // 0.0 to 1.5 subtle SSS & polish
-  // Realistic PBR / Ray / Skin / Bodycam Shader settings
-  sssStrength: number;        // 0.0 to 1.8 subsurface scatter bleed
-  clearcoat: number;          // 0.0 to 1.5 dual-layer clearcoat / wet sheen
   aoStrength: number;         // 0.0 to 1.5 micro-cavity ambient occlusion
-  exposure: number;           // 0.55 to 1.65 linear HDR exposure
-  bodycamBeam: number;        // 0.0 to 2.0 co-axial chest-mounted light beam
-  bodycamGrit: number;        // 0.0 to 1.5 micro-surface grit & edge relief
-  bodycamGrain: number;       // 0.0 to 1.5 shadow-weighted CMOS ISO sensor grain
+  exposure: number;           // 0.50 to 1.65 linear HDR exposure
+
+  // Matte Shader (ex-UE5 PBR Velvet/Porcelain Matte)
+  matteVelvet: number;        // 0.0 to 1.5 soft grazing velvet sheen
+  matteMicroGrain: number;    // 0.0 to 1.5 organic surface micro-diffusion
+  matteScatter: number;       // 0.0 to 1.5 Oren-Nayar shadow wrap scatter
+  sssStrength: number;        // 0.0 to 1.8 translucent subsurface scatter bleed
+
+  // Metallic Shader (ex-DLSS5 Ultra Crisp Chrome BRDF)
+  metallic: number;           // 0.0 to 1.0 chrome metalness
+  dlssSharpness: number;      // 0.0 to 1.5 micro-edge lens sharpness
+  dlssClarity: number;        // 0.0 to 1.5 micro-contrast clarity
+  metalAnisotropy: number;    // 0.0 to 1.5 brushed directional reflection band
+  metalChromeDepth: number;   // 0.0 to 1.5 reflection horizon contrast
+
+  // Blender Wet & Sugarcoat Shader (4K Droplets + See-Through Refraction)
+  clearcoat: number;          // 0.0 to 1.8 clearcoat wet water sheet
+  wetSeeThrough: number;      // 0.0 to 1.5 translucent see-through refraction depth
+  rainDropletDensity: number; // 0.25 to 2.5 4K droplet UV tiling density
+  rainDropletSize: number;    // 0.0 to 2.0 droplet normal bulge & bead height
+  rainSlideSpeed: number;     // 0.0 to 1.5 animated gravity rain slide speed
+  sugarcoatSparkle: number;   // 0.0 to 2.0 crystal micro-sugarcoat prism sparkle
+  sugarcoatRoughness: number; // 0.02 to 0.45 clearcoat / crystal sheen roughness
+  wetEdgeFresnel: number;     // 0.0 to 1.8 see-through glass edge wrap
+  wetRefractionIor: number;   // 1.15 to 1.75 water/sugar optical IOR
+  wetAbsorption: number;      // 0.0 to 1.0 wet optical color deepening
 }
 
 export type ZZZPresetId =
@@ -239,36 +246,6 @@ export interface SecondJiggleCustomPreset {
   createdAt: number;
 }
 
-export type JellySnakePresetId =
-  | 'slow_jelly_snake'
-  | 'liquid_silk_skirt'
-  | 'mega_pudding_bounce'
-  | 'deep_sea_undulate'
-  | 'gentle_wobble';
-
-export interface JellySnakePhysicsConfig {
-  enabled: boolean;            // 01: Master ON/OFF toggle for Jelly Snake Physics
-  presetId: JellySnakePresetId;
-  jellyBounciness: number;     // 02: 0.0 - 2.5 overall jelly elasticity & bounce
-  jellySoftness: number;       // 03: 0.0 - 2.5 soft gelatin squish & slow wobble sustain
-  jellyDamping: number;        // 04: 0.05 - 0.85 viscous slow settle
-  snakeWaveAmp: number;        // 05: 0.0 - 2.5 U-wave serpentine curve depth
-  snakeWaveSpeed: number;      // 06: 0.15 - 1.80 Hz smooth slow wave speed
-  snakeWaveLength: number;     // 07: 0.3 - 2.5 U-wave phase lag along chains & fabric
-  skirtWaveFlow: number;       // 08: 0.0 - 2.5 skirt serpentine U-wave undulation
-  clothJellyRipple: number;    // 09: 0.0 - 2.5 clothes, dress, sleeve & cape jelly ripple
-  skirtRadialFlare: number;    // 10: 0.0 - 2.0 skirt outward float & leg cushion
-  chestJellyBounce: number;    // 11: 0.0 - 2.5 boobs slow jelly bounce
-  gluteJellyBounce: number;    // 12: 0.0 - 2.5 ass slow jelly bounce & sway
-  thighBellyJelly: number;     // 13: 0.0 - 2.5 thighs & belly gelatin wobble
-  hairSnakeFlow: number;       // 14: 0.0 - 2.5 hair slow serpentine U-wave flow
-  gravityJigglePull: number;   // 15: 0.0 - 1.8 heavy gelatin gravity droop & bounce
-  squashVolumeBulge: number;   // 16: 0.0 - 2.0 jelly squash-stretch volume bulge
-  motionSensitivity: number;   // 17: 0.0 - 2.5 motion & spin drive feeding waves
-  ambientDriftWave: number;    // 18: 0.0 - 1.5 gentle idle slow serpentine sway
-  parts: JigglePartToggles;
-}
-
 export interface UserPhysicsVault {
   version: number;
   updatedAt: number;
@@ -276,7 +253,6 @@ export interface UserPhysicsVault {
   zzzPhysics: ZZZPhysicsConfig;
   secondPhysics: SecondJiggleConfig;
   pmxBulletPhysics?: PMXBulletPhysicsConfig;
-  jellySnakePhysics?: JellySnakePhysicsConfig;
   zzzCustomPresets: ZZZCustomPreset[];
   secondCustomPresets: SecondJiggleCustomPreset[];
 }
@@ -293,7 +269,7 @@ export type VideoExportQuality =
 export type VmdCameraOrientationMode = 'auto' | 'portrait' | 'landscape';
 
 export interface VmdCameraAdaptConfig {
-  // 15 adjustable PC MMD Camera & Portrait/Landscape Orientation Adaptation properties
+  // 25 adjustable PC MMD Camera, Portrait/Landscape Adaptation & Stage Containment properties
   orientationMode: VmdCameraOrientationMode; // 01: Auto-detect vs forced Portrait/Landscape
   referenceAspect: number;        // 02: 1.33 - 2.39 PC MMD authoring aspect baseline (1.78 = 16:9)
   horPlusBlend: number;           // 03: 0.0 - 1.0 Hor+ horizontal FOV preservation blend
@@ -309,6 +285,32 @@ export interface VmdCameraAdaptConfig {
   vmdHeightOffset: number;        // 13: -1.0 - 1.0 Vertical camera target trim (m)
   vmdDistanceBias: number;        // 14: -2.0 - 3.0 Signed camera distance trim (m)
   floorClearance: number;         // 15: 0.00 - 0.50 Minimum height above stage floor (m)
+  portraitFovRatioBalance: number; // 16: 0.0 - 1.0 Split portrait ratio compensation: 0=FOV boost, 1=proportional distance pullback
+  stageBoundsAdaptEnabled: boolean; // 17: Enable stage-aware zoom scaling & boundary containment
+  smallStageZoomCompress: number; // 18: 0.0 - 1.0 Soft-compress oversized VMD zoom inside small custom stages
+  stageZoomRefRadius: number;     // 19: 3.0 - 20.0 Reference stage radius (m) below which zoom compression activates
+  minStageCamDist: number;        // 20: 0.25 - 2.50 Minimum camera distance from target inside custom stage (m)
+  maxStageCamDist: number;        // 21: 2.0 - 40.0 Maximum camera distance inside custom stage (m)
+  clampCameraInsideWalls: boolean; // 22: Ray-clip camera inside custom stage horizontal walls
+  stageWallPadding: number;       // 23: 0.05 - 1.50 Inner wall/ceiling near-plane cushion (m)
+  clampCeilingHeight: boolean;    // 24: Prevent camera rising above custom stage ceiling
+  freeCamStageClamp: boolean;     // 25: Clamp Free 360° orbit inside custom stage walls/ceiling
+}
+
+export interface FloorGroundingConfig {
+  // 12 adjustable Floor Anti-Clip Grounding & Sit/Low-Dance Contact properties
+  enabled: boolean;               // 01: Master Floor Anti-Clip Grounding solver
+  autoFloorY: boolean;            // 02: Auto-sync floor height with active imported stage
+  manualFloorY: number;           // 03: -1.00 - 1.50 Custom floor plane height (m)
+  footMargin: number;             // 04: -0.05 - 0.15 Ankle / sole / toe floor clearance (m)
+  pelvisSitMargin: number;        // 05: 0.00 - 0.25 Pelvis / glute cushion when sitting or crouching (m)
+  kneeMargin: number;             // 06: 0.00 - 0.18 Knee / shin clearance when kneeling (m)
+  handMargin: number;             // 07: 0.00 - 0.15 Wrist / hand floor clearance (m)
+  preventHandsClip: boolean;      // 08: Include wrists in floor anti-clip check
+  preventHeadClip: boolean;       // 09: Include head bone in floor anti-clip check
+  sinkTolerance: number;          // 10: 0.000 - 0.060 Tiny contact deadzone before lifting (m)
+  riseSmoothness: number;         // 11: 4 - 40 Smooth upward release rate when standing back up
+  maxAutoLift: number;            // 12: 0.15 - 1.50 Max protective upward root lift (m)
 }
 
 export interface StudioAppSettings {
@@ -330,6 +332,7 @@ export interface StudioAppSettings {
   cameraPresets: Record<CameraPreset, CameraPresetConfig>;
   camKeyframes: CustomCameraKeyframe[];
   vmdCameraAdapt?: VmdCameraAdaptConfig;
+  floorGrounding?: FloorGroundingConfig;
   perfMode: PerformanceMode;
   audioVolume: number;
   audioMuted: boolean;
@@ -354,6 +357,8 @@ export interface StudioAppSettings {
   customResolutionScale?: number;
   customTargetFps?: number;
   autoLoadSettings?: AutoLoadResourcesSettings;
+  advancedRender?: AdvancedRenderConfig;
+  zipExportConfig?: ZipExportConfig;
 }
 
 export interface AutoLoadResourcesSettings {
@@ -427,6 +432,7 @@ export interface ModelPartInfo {
   rawName: string;
   name: string;
   category: 'clothing' | 'hair' | 'accessory' | 'body' | 'face';
+  materialRole?: MaterialRole;
   visible: boolean;
 }
 
@@ -480,8 +486,10 @@ export interface SavedModelState {
   zzzPhysics?: ZZZPhysicsConfig;
   secondJigglePhysics?: SecondJiggleConfig;
   pmxBulletPhysics?: PMXBulletPhysicsConfig;
-  jellySnakePhysics?: JellySnakePhysicsConfig;
   physicsEngineMode?: PhysicsEngineMode;
+  advancedRender?: AdvancedRenderConfig;
+  materialOverrides?: Record<number, MaterialSlotOverride>;
+  floorGrounding?: FloorGroundingConfig;
   savedAt: number;
 }
 
@@ -722,7 +730,6 @@ export type DockTab =
   | 'resource_editor'
   | 'stages'
   | 'physics'
-  | 'jelly_physics'
   | 'motion'
   | 'shaders'
   | 'rendering'
@@ -764,9 +771,35 @@ export type NeonAnimStyle =
  */
 export type NeonPerformanceMode = 'turbo_gpu' | 'ultra_fx';
 
+export type WindowSnapMode =
+  | 'free'
+  | 'top_right'
+  | 'top_left'
+  | 'bottom_right'
+  | 'bottom_left'
+  | 'bottom_sheet';
+
+export type ZipArchivePrefix = 'mmd-studio' | 'mmd-mobile' | 'mmd-release' | 'mmd-backup';
+
+export interface ZipExportConfig {
+  // 12 adjustable Source Code & APK ZIP Extractor properties
+  compressionLevel: number;           // 01: 0 (fast store) - 9 (max deflate)
+  includeCompiledApkRoot: boolean;    // 02: Bundle FreeWebToAPK compiled root files
+  includeSourceFolder: boolean;       // 03: Bundle editable source/ folder
+  includeAssets: boolean;             // 04: Bundle image textures & public assets
+  includeDocs: boolean;               // 05: Bundle docs/ & README/FEATURE_MANIFEST
+  includeServerFiles: boolean;        // 06: Bundle server.ts & root build configs
+  includeStageShaders: boolean;       // 07: Include full Shader/PostFX/Render submodules in packs
+  customArchivePrefix: ZipArchivePrefix; // 08: Output ZIP filename prefix
+  timestampFilenames: boolean;        // 09: Append unix timestamp to ZIP filename
+  platformMode: 'UNIX' | 'DOS';       // 10: ZIP file attribute platform mode
+  preferLiveServerSource: boolean;    // 11: Fetch live source from /source-archive.json in dev
+  autoExportCurrentSettings: boolean; // 12: Include live studio-settings-snapshot.json in source/
+}
+
 /**
- * Full configuration for UI theme, glowing lines, color changer, and phone ergonomics.
- * Contains over 20 adjustable properties for deep customization.
+ * Full configuration for UI theme, glowing lines, color changer, phone ergonomics, and moveable window.
+ * Contains over 30 adjustable properties for deep customization.
  */
 export interface UiHudSettings {
   // Preset identifier
@@ -813,6 +846,34 @@ export interface UiHudSettings {
   floatingPauseOpacity: number; // Transparency of floating controls
   neonPerformanceMode: NeonPerformanceMode; // Mobile GPU performance mode
   showTopStats: boolean;      // Show top performance statistics
+
+  // Moveable UI Settings Window (12 adjustable properties)
+  windowDraggable?: boolean;       // 01: Allow dragging UI Settings window
+  windowPosX?: number;             // 02: Saved X coordinate (-1 = auto from anchor)
+  windowPosY?: number;             // 03: Saved Y coordinate (-1 = auto from anchor)
+  windowScale?: number;            // 04: Window scale multiplier (0.50 - 1.10)
+  windowWidthPx?: number;          // 05: Window width in px (250 - 400)
+  windowMaxHeightPct?: number;     // 06: Window max height % of screen (28 - 90)
+  windowSnapMode?: WindowSnapMode; // 07: Quick anchor preset or free floating
+  windowEdgeSnap?: boolean;        // 08: Magnetic snap near screen edges
+  windowEdgeSnapMargin?: number;   // 09: Magnetic snap distance in px (4 - 32)
+  windowDragOpacity?: number;      // 10: Translucent opacity while dragging (0.35 - 1.0)
+  windowDragHeaderOnly?: boolean;  // 11: Drag strictly from title header vs panel frame
+  windowCompactMode?: boolean;     // 12: Compact slim layout to reduce view obstruction
+
+  // Quick Action HUD & Fullscreen Bar (12 adjustable properties)
+  quickHudVisible?: boolean;         // 01: Master visibility for quick action stack
+  quickFullscreenBtn?: boolean;      // 02: Show Fullscreen button above Love
+  quickBounceBtn?: boolean;          // 03: Show Jiggle Bounce Love button
+  quickCameraModeBtn?: boolean;      // 04: Show 360/M/C/V camera mode cycle button
+  quickResetCamBtn?: boolean;        // 05: Show Reset Camera button
+  quickFullscreenHideUi?: boolean;   // 06: Hide HUD/Dock automatically in Fullscreen
+  quickFullscreenAutoZen?: boolean;  // 07: Fall back to cinema hide-UI if native fullscreen blocked
+  quickHudSide?: 'left' | 'right';   // 08: Thumb-edge anchor side (left or right)
+  quickHudIconScale?: number;        // 09: Icon size multiplier (0.75 - 1.45)
+  quickHudButtonGap?: number;        // 10: Vertical spacing between quick buttons in px (4 - 20)
+  quickHudBottomOffset?: number;     // 11: Extra bottom clearance in px (0 - 120)
+  quickHudOpacity?: number;          // 12: Quick stack opacity (0.35 - 1.0)
 }
 
 export type StageBackdrop =
@@ -1008,7 +1069,7 @@ export interface StageThemeConfig {
 }
 
 export interface StageAutoLuminousConfig {
-  // 16 adjustable PC MMD Stage AutoLuminous, Lighting, Grounding & Morph controls
+  // 20 adjustable PC MMD Stage AutoLuminous, Lighting, Color Fidelity, Grounding & Morph controls
   enabled: boolean;             // 01: Master AutoLuminous HDR glow switch
   intensity: number;            // 02: 0.0 - 4.0 HDR radiance gain
   powerThreshold: number;       // 03: 10 - 150 Specular power threshold (PC MMD standard = 100)
@@ -1025,6 +1086,29 @@ export interface StageAutoLuminousConfig {
   fallbackNeonDetect: boolean;  // 14: Auto-detect neon/LED materials when specPower <= 100
   stageScale: number;           // 15: 0.25 - 2.5 Imported stage user scale multiplier
   stageOffsetY: number;         // 16: -3.0 - 3.0 Imported stage vertical height trim (m)
+  preserveOriginalColors: boolean; // 17: Protect imported stage from Kawaii/Character light & fog color tinting
+  neutralLightBalance: number;  // 18: 0.0 - 1.5 White PC MMD stage lighting vs character light tint balance
+  xEmissiveFidelity: number;    // 19: 0.0 - 1.5 Soft self-lit emissive balance on standard .x/.pmx stages
+  doubleSidedStage: boolean;    // 20: Render both front and back faces on custom stage meshes
+}
+
+export interface StageFloorReflectionConfig {
+  // 15 adjustable PC MMD WorkingFloor planar reflection & proxy suppression properties
+  enabled: boolean;              // 01: Master PC MMD planar floor reflection switch
+  opacity: number;               // 02: 0.05 - 0.95 Mirror blend strength over stage floor
+  fresnelPower: number;          // 03: 0.0 - 4.0 Grazing angle Fresnel curve
+  heightFade: number;            // 04: 0.3 - 6.0 Vertical height falloff from floor (meters)
+  blurRadius: number;            // 05: 0.0 - 2.5 Soft 4-tap WorkingFloor reflection blur
+  tintColor: string;             // 06: Mirror tint color (#ffffff = true reflection)
+  brightness: number;            // 07: 0.3 - 2.0 Reflection luminance gain
+  saturation: number;            // 08: 0.0 - 2.0 Reflection chroma saturation
+  floorOffsetY: number;          // 09: -0.25 - 0.25 Vertical reflector offset above floor (m)
+  autoMatchStageFloor: boolean;  // 10: Auto-match reflector height & radius to loaded stage
+  reflectionRadius: number;      // 11: 3.0 - 28.0 Coverage radius (meters)
+  edgeFeather: number;           // 12: 0.02 - 0.85 Smooth radial outer edge fade
+  resolutionScale: number;       // 13: 0.20 - 1.00 Reflection RT scale (mobile GPU friendly)
+  halfRateMobile: boolean;       // 14: Render mirror at 1/2 rate on phones for steady FPS
+  hideMirrorProxyQuads: boolean; // 15: Auto-hide WorkingFloor / Mirror / Dummy white quads
 }
 
 export interface StageAdvancedConfig {
@@ -1034,6 +1118,7 @@ export interface StageAdvancedConfig {
   kawaiiFloorFog?: boolean;
   kawaiiProperties?: StageProperties;
   stageAutoLuminous?: StageAutoLuminousConfig;
+  floorReflection?: StageFloorReflectionConfig;
   floorEnabled: boolean;
   ceilingEnabled: boolean;
   wallEnabled: boolean;

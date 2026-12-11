@@ -23,18 +23,42 @@ interface XParsedMaterial {
 
 function findXTexture(texPath: string, textureMap: Map<string, THREE.Texture>): THREE.Texture | null {
   if (!texPath) return null;
-  const clean = texPath.replace(/^["']|["']$/g, '').replace(/\\/g, '/').trim();
+  const clean = texPath
+    .replace(/^["']|["']$/g, '')
+    .replace(/\\+/g, '/')
+    .replace(/^(?:\.\.?\/)+/, '')
+    .normalize('NFKC')
+    .trim();
   const full = clean.toLowerCase();
+  if (!full) return null;
   if (textureMap.has(full)) return textureMap.get(full)!;
   const base = full.split('/').pop() || '';
-  if (textureMap.has(base)) return textureMap.get(base)!;
+  if (base && textureMap.has(base)) return textureMap.get(base)!;
   for (const [k, v] of textureMap.entries()) {
-    if (k.endsWith('/' + base) || k === base) return v;
+    const kn = k.replace(/\\+/g, '/').normalize('NFKC').toLowerCase();
+    if (kn === base || kn.endsWith('/' + base) || kn.endsWith(full)) return v;
+  }
+  const stem = base.replace(/\.[^.]+$/, '');
+  if (stem) {
+    for (const [k, v] of textureMap.entries()) {
+      const kn = k.replace(/\\+/g, '/').normalize('NFKC').toLowerCase();
+      const kBase = kn.split('/').pop() || '';
+      const kStem = kBase.replace(/\.[^.]+$/, '');
+      if (kStem === stem) return v;
+    }
   }
   return null;
 }
 
-class XTokenizer {
+interface IXTokenizer {
+  peek(): string | null;
+  next(): string | null;
+  nextNum(): number;
+  nextInt(): number;
+  skipBlock(): void;
+}
+
+class XTokenizer implements IXTokenizer {
   private src: string;
   private pos = 0;
   private len: number;
@@ -104,15 +128,177 @@ class XTokenizer {
     return Math.round(this.nextNum());
   }
 
-  expectOpenBrace(): boolean {
-    const t = this.next();
-    if (t === '{') return true;
-    // Possible block identifier before '{'
-    if (t !== null && this.peek() === '{') {
-      this.next();
-      return true;
+  skipBlock() {
+    let depth = 1;
+    while (depth > 0) {
+      const t = this.next();
+      if (t === null) break;
+      if (t === '{') depth++;
+      else if (t === '}') depth--;
+    }
+  }
+}
+
+class BinaryXTokenizer implements IXTokenizer {
+  private view: DataView;
+  private bytes: Uint8Array;
+  private offset: number;
+  private isDouble: boolean;
+  private sjisDec = new TextDecoder('shift-jis', { fatal: false });
+  private utf8Dec = new TextDecoder('utf-8', { fatal: false });
+  private pending: string[] = [];
+  private pendingIdx = 0;
+
+  constructor(buffer: ArrayBuffer, startOffset: number, isDouble: boolean) {
+    this.view = new DataView(buffer);
+    this.bytes = new Uint8Array(buffer);
+    this.offset = startOffset;
+    this.isDouble = isDouble;
+  }
+
+  private decodeString(slice: Uint8Array): string {
+    const s = this.sjisDec.decode(slice);
+    if (s.includes('\uFFFD')) return this.utf8Dec.decode(slice);
+    return s;
+  }
+
+  private enqueue(val: string) {
+    if (this.pendingIdx > 0 && this.pendingIdx >= this.pending.length) {
+      this.pending.length = 0;
+      this.pendingIdx = 0;
+    }
+    this.pending.push(val);
+  }
+
+  private readNextRecord(): boolean {
+    while (this.offset + 2 <= this.bytes.length) {
+      const tok = this.view.getUint16(this.offset, true);
+      this.offset += 2;
+      switch (tok) {
+        case 1: {
+          // NAME
+          if (this.offset + 4 > this.bytes.length) return false;
+          const count = this.view.getUint32(this.offset, true);
+          this.offset += 4;
+          const end = Math.min(this.bytes.length, this.offset + count);
+          this.enqueue(this.decodeString(this.bytes.subarray(this.offset, end)));
+          this.offset = end;
+          return true;
+        }
+        case 2: {
+          // STRING
+          if (this.offset + 4 > this.bytes.length) return false;
+          const count = this.view.getUint32(this.offset, true);
+          this.offset += 4;
+          const end = Math.min(this.bytes.length, this.offset + count);
+          this.enqueue(this.decodeString(this.bytes.subarray(this.offset, end)));
+          this.offset = Math.min(this.bytes.length, end + 2); // skip uint16 terminator
+          return true;
+        }
+        case 3: {
+          // INTEGER
+          if (this.offset + 4 > this.bytes.length) return false;
+          const v = this.view.getInt32(this.offset, true);
+          this.offset += 4;
+          this.enqueue(String(v));
+          return true;
+        }
+        case 5: {
+          // GUID (16 bytes)
+          this.offset = Math.min(this.bytes.length, this.offset + 16);
+          continue;
+        }
+        case 6: {
+          // INTEGER_LIST
+          if (this.offset + 4 > this.bytes.length) return false;
+          const count = this.view.getUint32(this.offset, true);
+          this.offset += 4;
+          const safeCount = Math.min(count, Math.floor((this.bytes.length - this.offset) / 4));
+          for (let i = 0; i < safeCount; i++) {
+            this.enqueue(String(this.view.getInt32(this.offset, true)));
+            this.offset += 4;
+          }
+          if (safeCount > 0) return true;
+          continue;
+        }
+        case 7: {
+          // FLOAT_LIST
+          if (this.offset + 4 > this.bytes.length) return false;
+          const count = this.view.getUint32(this.offset, true);
+          this.offset += 4;
+          const stride = this.isDouble ? 8 : 4;
+          const safeCount = Math.min(count, Math.floor((this.bytes.length - this.offset) / stride));
+          for (let i = 0; i < safeCount; i++) {
+            const v = this.isDouble
+              ? this.view.getFloat64(this.offset, true)
+              : this.view.getFloat32(this.offset, true);
+            this.enqueue(String(v));
+            this.offset += stride;
+          }
+          if (safeCount > 0) return true;
+          continue;
+        }
+        case 10:
+          this.enqueue('{');
+          return true;
+        case 11:
+          this.enqueue('}');
+          return true;
+        case 12:
+        case 13:
+        case 14:
+        case 15:
+        case 16:
+        case 17:
+        case 18:
+        case 19:
+        case 20:
+        case 21:
+          // punctuation tokens: OPAREN..SEMICOLON
+          continue;
+        case 31:
+          this.enqueue('template');
+          return true;
+        default: {
+          if (tok >= 32 && tok <= 55) {
+            this.enqueue('__kw');
+            return true;
+          }
+          continue;
+        }
+      }
     }
     return false;
+  }
+
+  peek(): string | null {
+    if (this.pendingIdx >= this.pending.length) {
+      if (!this.readNextRecord()) return null;
+    }
+    return this.pending[this.pendingIdx] ?? null;
+  }
+
+  next(): string | null {
+    if (this.pendingIdx >= this.pending.length) {
+      if (!this.readNextRecord()) return null;
+    }
+    const val = this.pending[this.pendingIdx++] ?? null;
+    if (this.pendingIdx >= this.pending.length) {
+      this.pending.length = 0;
+      this.pendingIdx = 0;
+    }
+    return val;
+  }
+
+  nextNum(): number {
+    const t = this.next();
+    if (t === null) return 0;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  nextInt(): number {
+    return Math.round(this.nextNum());
   }
 
   skipBlock() {
@@ -127,7 +313,7 @@ class XTokenizer {
 }
 
 function parseXMaterialBlock(
-  tz: XTokenizer,
+  tz: IXTokenizer,
   matName: string
 ): XParsedMaterial {
   const dr = tz.nextNum();
@@ -152,21 +338,31 @@ function parseXMaterialBlock(
     if (t === 'TextureFilename') {
       if (tz.peek() !== '{') tz.next(); // optional name
       if (tz.next() === '{') {
-        const rawTex = tz.next() || '';
-        const parts = rawTex.split('*');
-        for (const p of parts) {
-          const low = p.toLowerCase();
-          if (low.endsWith('.spa')) {
-            spherePath = p;
-            sphereMode = 2;
-          } else if (low.endsWith('.sph')) {
-            spherePath = p;
-            sphereMode = 1;
-          } else if (p.trim()) {
-            texPath = p;
+        while (true) {
+          const tok = tz.next();
+          if (tok === null || tok === '}') break;
+          if (tok === '{') {
+            tz.skipBlock();
+            continue;
+          }
+          const cleanTex = tok.replace(/^["']|["']$/g, '').trim();
+          if (!cleanTex) continue;
+          const parts = cleanTex.split('*');
+          for (const rawP of parts) {
+            const p = rawP.trim();
+            if (!p) continue;
+            const low = p.toLowerCase();
+            if (low.endsWith('.spa')) {
+              spherePath = p;
+              sphereMode = 2;
+            } else if (low.endsWith('.sph')) {
+              spherePath = p;
+              sphereMode = 1;
+            } else {
+              texPath = p;
+            }
           }
         }
-        tz.skipBlock();
       }
     } else if (t === '{') {
       tz.skipBlock();
@@ -186,7 +382,7 @@ function parseXMaterialBlock(
 }
 
 function triangulateAndPushMesh(
-  tz: XTokenizer,
+  tz: IXTokenizer,
   worldMat: THREE.Matrix4,
   namedMaterials: Map<string, XParsedMaterial>,
   outGeometries: {
@@ -292,20 +488,27 @@ function triangulateAndPushMesh(
           faceMatIndices[f] = Math.max(0, tz.nextInt());
         }
         // Parse inline Material { ... } or { matName } references inside MeshMaterialList
-        while (localMaterials.length < nMatCount * 2) {
+        while (true) {
           const mt = tz.next();
           if (mt === null || mt === '}') break;
-          if (mt === 'Material') {
+          if (mt === 'Material' && localMaterials.length < nMatCount * 2) {
             let mName = `Mat_${outGeometries.materials.length + localMaterials.length + 1}`;
             if (tz.peek() !== '{') mName = tz.next() || mName;
             if (tz.next() === '{') {
-              localMaterials.push(parseXMaterialBlock(tz, mName));
+              const parsed = parseXMaterialBlock(tz, mName);
+              localMaterials.push(parsed);
+              namedMaterials.set(mName, parsed);
             }
+          } else if (mt === 'Material') {
+            if (tz.peek() !== '{') tz.next();
+            if (tz.next() === '{') tz.skipBlock();
           } else if (mt === '{') {
-            const refName = tz.next() || '';
-            const resolved = namedMaterials.get(refName);
-            if (resolved) localMaterials.push(resolved);
-            tz.skipBlock();
+            const refName = tz.next();
+            if (refName && refName !== '}') {
+              const resolved = namedMaterials.get(refName);
+              if (resolved && localMaterials.length < nMatCount * 2) localMaterials.push(resolved);
+              tz.skipBlock();
+            }
           }
         }
       }
@@ -411,7 +614,7 @@ function triangulateAndPushMesh(
 }
 
 function parseFrameBlock(
-  tz: XTokenizer,
+  tz: IXTokenizer,
   parentWorld: THREE.Matrix4,
   namedMaterials: Map<string, XParsedMaterial>,
   outGeometries: {
@@ -480,26 +683,28 @@ export function parseDirectXStage(
   stageUniforms?: StageShaderUniforms
 ): LoadedMMDModel {
   const bytes = new Uint8Array(buffer);
-  // Decode header to check text vs binary DirectX format
   const headerAscii = String.fromCharCode(...bytes.subarray(0, Math.min(16, bytes.length)));
+  if (headerAscii.startsWith('xof') && (headerAscii.includes('tzip') || headerAscii.includes('bzip'))) {
+    throw new Error(`MSZIP-compressed DirectX .x (${fileName}) is compressed — please re-save uncompressed in PMXEditor.`);
+  }
+
+  let tz: IXTokenizer;
   if (headerAscii.startsWith('xof') && headerAscii.includes('bin')) {
-    throw new Error(`Binary DirectX .x (${fileName}) is not yet supported — please re-save as Text .x or PMX in PMXEditor.`);
+    const isDouble = headerAscii.includes('0064');
+    tz = new BinaryXTokenizer(buffer, Math.min(16, bytes.length), isDouble);
+  } else {
+    let text = '';
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      text = new TextDecoder('shift-jis', { fatal: false }).decode(bytes);
+    }
+    const firstLineEnd = text.indexOf('\n');
+    if (headerAscii.startsWith('xof') && firstLineEnd > 0) {
+      text = text.slice(firstLineEnd + 1);
+    }
+    tz = new XTokenizer(text);
   }
-
-  let text = '';
-  try {
-    text = new TextDecoder('shift-jis', { fatal: false }).decode(bytes);
-  } catch {
-    text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  }
-
-  // Strip xof header line (e.g. "xof 0302txt 0032")
-  const firstLineEnd = text.indexOf('\n');
-  if (headerAscii.startsWith('xof') && firstLineEnd > 0) {
-    text = text.slice(firstLineEnd + 1);
-  }
-
-  const tz = new XTokenizer(text);
   const namedMaterials = new Map<string, XParsedMaterial>();
   const accum = {
     positions: [] as number[],
@@ -565,7 +770,6 @@ export function parseDirectXStage(
     const mapHasAlpha = map ? map.userData?.hasAlpha !== false : false;
     const cutout = !isTransparent && mapHasAlpha ? 0.35 : 0.0;
     const neonHint = detectStageNeonHint(xm.name);
-    const emissiveMax = Math.max(xm.emissive[0], xm.emissive[1], xm.emissive[2]);
 
     const meta: PMXMaterialMeta = {
       index: i,
@@ -574,16 +778,16 @@ export function parseDirectXStage(
       specular: [...xm.specular] as [number, number, number],
       specularPower: xm.power,
       ambient: [
-        Math.max(xm.emissive[0] * 0.5, xm.diffuse[0] * 0.45),
-        Math.max(xm.emissive[1] * 0.5, xm.diffuse[1] * 0.45),
-        Math.max(xm.emissive[2] * 0.5, xm.diffuse[2] * 0.45),
+        Math.max(0, xm.diffuse[0] * 0.45),
+        Math.max(0, xm.diffuse[1] * 0.45),
+        Math.max(0, xm.diffuse[2] * 0.45),
       ],
       edgeColor: [0, 0, 0, 0],
       edgeSize: 0,
       sphereMode: xm.sphereMode,
       hasTexture: Boolean(map),
       hasSphereMap: Boolean(sphereMap),
-      isAutoLuminous: xm.power > 100 || emissiveMax > 0.04,
+      isAutoLuminous: xm.power > 100,
       hasNeonHint: neonHint,
       emissive: [...xm.emissive] as [number, number, number],
     };

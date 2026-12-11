@@ -25,10 +25,12 @@ export interface ImportedStageAsset {
   kind: 'glb' | 'obj' | 'pmx' | 'x';
   buffer: ArrayBuffer;
   textures: Map<string, THREE.Texture>;
+  extraParts?: { name: string; kind: 'glb' | 'obj' | 'pmx' | 'x'; buffer: ArrayBuffer }[];
   stageVmd?: { name: string; buffer: ArrayBuffer; cacheId?: string };
   cacheId?: string;
   rawImages?: { path: string; mimeType: string; buffer: ArrayBuffer }[];
   cacheWritePromise?: Promise<void>;
+  hasWorkingFloorProxy?: boolean;
 }
 
 /**
@@ -61,6 +63,47 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tga', '
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'webm', 'opus']);
 const MAX_AUDIO_CACHE_BYTES = 80 * 1024 * 1024;
 
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+const SJIS_DECODER = new TextDecoder('shift-jis', { fatal: false });
+
+function decodeZipFileName(bytes: string[] | Uint8Array | ArrayBufferView): string {
+  if (Array.isArray(bytes)) return bytes.join('');
+  try {
+    return UTF8_FATAL_DECODER.decode(bytes);
+  } catch {
+    return SJIS_DECODER.decode(bytes);
+  }
+}
+
+function normalizeTexPath(p: string): string {
+  return p.replace(/\\+/g, '/').normalize('NFKC').toLowerCase().trim();
+}
+
+function isIgnorableArchiveEntry(entryPath: string): boolean {
+  const norm = entryPath.replace(/\\+/g, '/');
+  if (norm.includes('__MACOSX/')) return true;
+  const base = norm.split('/').pop() || '';
+  return base.startsWith('._');
+}
+
+const WORKING_FLOOR_PROXY_RE =
+  /^(?:working[_ -]?floor.*|mirror(?:[_ -]?(?:al|x|dx|s|m|0?\d+|plane|quad|panel))?|reflect[_ -]?floor.*|floor[_ -]?mirror.*|床鏡.*|鏡面.*|反射床.*|作業床.*)$/i;
+
+const MME_EFFECT_PROXY_RE =
+  /^(?:autoluminous.*|al\d+|al_.*|diffusion.*|excellentshadow.*|svssao.*|hgsao.*|xdof.*|powerdof.*|ikbokeh.*|iksunshaft.*|iklensghost.*|ikpolish.*|o_ssao.*|o_selfoverlay.*|o_diffusion.*|o_likehdr.*|o_bleachbypass.*|o_tonemap.*|cheaplens.*|postmovie.*|postrimlighting.*|posthatching.*|motionblur.*|kirakira.*|worldsnow.*|snowcovor.*|lightbloom.*|objectluminous.*|screentex.*|ray[-_ ]?controller.*|ray[-_ ]?mmd.*|shadowdummy.*|cameraframe.*|(?:.*[_-])?dummy(?:[_-]?(?:\d+|box|plane|mesh|floor|pos|bone))?|(?:.*[_-])?controller(?:[_-]?\d+)?|ダミー.*|カメラ枠.*|影ダミー.*|コントローラ.*)$/i;
+
+export function isWorkingFloorProxyFile(fileName: string): boolean {
+  const base = (fileName.replace(/\\+/g, '/').split('/').pop() || '').normalize('NFKC');
+  const stem = base.replace(/\.[^.]+$/, '').trim();
+  return WORKING_FLOOR_PROXY_RE.test(stem);
+}
+
+export function isMmeEffectProxyFile(fileName: string): boolean {
+  const base = (fileName.replace(/\\+/g, '/').split('/').pop() || '').normalize('NFKC');
+  const stem = base.replace(/\.[^.]+$/, '').trim();
+  return MME_EFFECT_PROXY_RE.test(stem);
+}
+
 function extOf(name: string): string {
   return name.split('.').pop()?.toLowerCase() || '';
 }
@@ -75,7 +118,15 @@ function guessAudioMime(ext: string): string {
   return 'audio/mpeg';
 }
 
-function guessImageMime(ext: string): string {
+function guessImageMime(ext: string, buffer?: ArrayBuffer): string {
+  if (buffer && buffer.byteLength >= 4) {
+    const b = new Uint8Array(buffer, 0, Math.min(12, buffer.byteLength));
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+    if (b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp';
+    if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+    if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif';
+    if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return 'image/webp';
+  }
   if (ext === 'png') return 'image/png';
   if (ext === 'webp') return 'image/webp';
   if (ext === 'bmp') return 'image/bmp';
@@ -167,6 +218,8 @@ function finalizeDecodedTexture(
   mobile: boolean
 ): THREE.Texture {
   const tex = new THREE.Texture(source);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -222,6 +275,8 @@ async function decodeTexture(name: string, buffer: ArrayBuffer): Promise<THREE.T
       }
 
       const tex = new THREE.DataTexture(tgaData, tgaWidth, tgaHeight, THREE.RGBAFormat);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
       tex.flipY = true;
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.generateMipmaps = true;
@@ -236,8 +291,8 @@ async function decodeTexture(name: string, buffer: ArrayBuffer): Promise<THREE.T
     }
   }
 
-  const blob = new Blob([buffer], { type: guessImageMime(ext) });
-  const canHaveAlpha = ext === 'png' || ext === 'webp' || ext === 'gif' || ext === 'tga';
+  const blob = new Blob([buffer], { type: guessImageMime(ext, buffer) });
+  const canHaveAlpha = ext === 'png' || ext === 'webp' || ext === 'gif' || ext === 'tga' || ext === 'spa' || ext === 'sph';
 
   // Fast off-thread decode using createImageBitmap when available (keeps FPS high during load)
   if (typeof createImageBitmap === 'function') {
@@ -324,26 +379,34 @@ export async function processImportedFiles(
     const ext = extOf(file.name);
 
     if (ext === 'zip') {
-      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const zip = await JSZip.loadAsync(await file.arrayBuffer(), {
+        decodeFileName: decodeZipFileName,
+      });
       await yieldFrame();
-      const entries = Object.values(zip.files).filter((entry) => !entry.dir);
+      const entries = Object.values(zip.files).filter((entry) => !entry.dir && !isIgnorableArchiveEntry(entry.name));
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         const eExt = extOf(entry.name);
         if (eExt === 'pmx' || eExt === 'pmd') {
-          rawModels.push({ name: entry.name.split('/').pop() || entry.name, buffer: await entry.async('arraybuffer') });
+          rawModels.push({
+            name: entry.name.replace(/\\+/g, '/').split('/').pop() || entry.name,
+            buffer: await entry.async('arraybuffer'),
+          });
         } else if (eExt === 'vmd') {
-          rawVmds.push({ name: entry.name.split('/').pop() || entry.name, buffer: await entry.async('arraybuffer') });
+          rawVmds.push({
+            name: entry.name.replace(/\\+/g, '/').split('/').pop() || entry.name,
+            buffer: await entry.async('arraybuffer'),
+          });
         } else if (IMAGE_EXTS.has(eExt)) {
           rawImages.push({
-            path: entry.name.replace(/\\/g, '/').toLowerCase(),
+            path: normalizeTexPath(entry.name),
             buffer: await entry.async('arraybuffer'),
             mimeType: guessImageMime(eExt),
           });
         } else if (AUDIO_EXTS.has(eExt)) {
           const buf = await entry.async('arraybuffer');
           rawAudios.push({
-            name: entry.name.split('/').pop() || entry.name,
+            name: entry.name.replace(/\\+/g, '/').split('/').pop() || entry.name,
             buffer: buf,
             sizeBytes: buf.byteLength,
             mimeType: guessAudioMime(eExt),
@@ -358,7 +421,7 @@ export async function processImportedFiles(
     } else if (IMAGE_EXTS.has(ext)) {
       const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
       rawImages.push({
-        path: relPath.replace(/\\/g, '/').toLowerCase(),
+        path: normalizeTexPath(relPath),
         buffer: await file.arrayBuffer(),
         mimeType: guessImageMime(ext),
       });
@@ -499,67 +562,95 @@ export async function processStageImportFiles(
 ): Promise<ImportedStageAsset | null> {
   const files = Array.from(fileList);
   const rawImages: { path: string; mimeType: string; buffer: ArrayBuffer }[] = [];
-  let stageMesh: { name: string; kind: 'glb' | 'obj' | 'pmx' | 'x'; buffer: ArrayBuffer } | null = null;
+  const stageMeshes: { name: string; kind: 'glb' | 'obj' | 'pmx' | 'x'; buffer: ArrayBuffer }[] = [];
   let stageVmd: { name: string; buffer: ArrayBuffer; cacheId?: string } | undefined;
+  let hasWorkingFloorProxy = false;
+
+  const tryPushStageMesh = (baseName: string, kind: 'glb' | 'obj' | 'pmx' | 'x', buffer: ArrayBuffer) => {
+    if (isWorkingFloorProxyFile(baseName)) {
+      hasWorkingFloorProxy = true;
+      return;
+    }
+    if (isMmeEffectProxyFile(baseName)) {
+      return;
+    }
+    stageMeshes.push({ name: baseName, kind, buffer });
+  };
 
   for (let fIdx = 0; fIdx < files.length; fIdx++) {
     const file = files[fIdx];
     const ext = extOf(file.name);
     if (ext === 'zip') {
-      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const zip = await JSZip.loadAsync(await file.arrayBuffer(), {
+        decodeFileName: decodeZipFileName,
+      });
       await yieldFrame();
-      const entries = Object.values(zip.files).filter((e) => !e.dir);
+      const entries = Object.values(zip.files).filter((e) => !e.dir && !isIgnorableArchiveEntry(e.name));
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         const eExt = extOf(entry.name);
-        if (!stageMesh && (eExt === 'glb' || eExt === 'gltf' || eExt === 'obj' || eExt === 'pmx' || eExt === 'pmd' || eExt === 'x')) {
+        if (eExt === 'glb' || eExt === 'gltf' || eExt === 'obj' || eExt === 'pmx' || eExt === 'pmd' || eExt === 'x') {
           const kind = eExt === 'glb' || eExt === 'gltf' ? 'glb' : eExt === 'obj' ? 'obj' : eExt === 'x' ? 'x' : 'pmx';
-          stageMesh = {
-            name: entry.name.split('/').pop() || entry.name,
-            kind,
-            buffer: await entry.async('arraybuffer'),
-          };
+          const baseName = entry.name.replace(/\\+/g, '/').split('/').pop() || entry.name;
+          const buf = await entry.async('arraybuffer');
+          tryPushStageMesh(baseName, kind, buf);
         } else if (!stageVmd && eExt === 'vmd') {
           stageVmd = {
-            name: entry.name.split('/').pop() || entry.name,
+            name: entry.name.replace(/\\+/g, '/').split('/').pop() || entry.name,
             buffer: await entry.async('arraybuffer'),
           };
         } else if (IMAGE_EXTS.has(eExt)) {
+          const buf = await entry.async('arraybuffer');
           rawImages.push({
-            path: entry.name.replace(/\\/g, '/').toLowerCase(),
-            mimeType: guessImageMime(eExt),
-            buffer: await entry.async('arraybuffer'),
+            path: normalizeTexPath(entry.name),
+            mimeType: guessImageMime(eExt, buf),
+            buffer: buf,
           });
         }
         if (i % 6 === 5) await yieldFrame();
       }
-    } else if (!stageMesh && (ext === 'glb' || ext === 'gltf' || ext === 'obj' || ext === 'pmx' || ext === 'pmd' || ext === 'x')) {
+    } else if (ext === 'glb' || ext === 'gltf' || ext === 'obj' || ext === 'pmx' || ext === 'pmd' || ext === 'x') {
       const kind = ext === 'glb' || ext === 'gltf' ? 'glb' : ext === 'obj' ? 'obj' : ext === 'x' ? 'x' : 'pmx';
-      stageMesh = { name: file.name, kind, buffer: await file.arrayBuffer() };
+      tryPushStageMesh(file.name, kind, await file.arrayBuffer());
     } else if (!stageVmd && ext === 'vmd') {
       stageVmd = { name: file.name, buffer: await file.arrayBuffer() };
     } else if (IMAGE_EXTS.has(ext)) {
+      const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      const buf = await file.arrayBuffer();
       rawImages.push({
-        path: file.name.replace(/\\/g, '/').toLowerCase(),
-        mimeType: guessImageMime(ext),
-        buffer: await file.arrayBuffer(),
+        path: normalizeTexPath(relPath),
+        mimeType: guessImageMime(ext, buf),
+        buffer: buf,
       });
     }
     if (fIdx % 6 === 5) await yieldFrame();
   }
 
-  if (!stageMesh) return null;
+  if (stageMeshes.length === 0) return null;
+
+  // Prefer primary full-stage mesh (.pmx/.glb/.obj over .x, larger geometry first)
+  const kindRank: Record<'pmx' | 'glb' | 'obj' | 'x', number> = { pmx: 0, glb: 1, obj: 2, x: 3 };
+  stageMeshes.sort((a, b) => {
+    const rDiff = kindRank[a.kind] - kindRank[b.kind];
+    if (rDiff !== 0) return rDiff;
+    return b.buffer.byteLength - a.buffer.byteLength;
+  });
+
+  const primary = stageMeshes[0];
+  const extraParts = stageMeshes.length > 1 ? stageMeshes.slice(1) : undefined;
   const batchSize = options?.parallelDecode ? 6 : undefined;
   const textures = await decodeTexturesBatched(rawImages, batchSize);
-  const cacheId = `stage_${stageMesh.name}_${stageMesh.buffer.byteLength}`;
+  const totalBytes = stageMeshes.reduce((acc, s) => acc + s.buffer.byteLength, 0);
+  const cacheId = `stage_${primary.name}_${totalBytes}_${stageMeshes.length}`;
   const bgTasks: Promise<void>[] = [
     saveCachedAsset({
       id: cacheId,
-      name: stageMesh.name,
+      name: primary.name,
       kind: 'stage',
-      stageKind: stageMesh.kind,
+      stageKind: primary.kind,
       mimeType: 'application/octet-stream',
-      buffer: stageMesh.buffer,
+      buffer: primary.buffer,
+      extraParts,
       textures: rawImages,
       createdAt: Date.now(),
     }).catch(() => undefined),
@@ -581,13 +672,15 @@ export async function processStageImportFiles(
   }
 
   return {
-    name: stageMesh.name,
-    kind: stageMesh.kind,
-    buffer: stageMesh.buffer,
+    name: primary.name,
+    kind: primary.kind,
+    buffer: primary.buffer,
     textures,
+    extraParts,
     stageVmd,
     cacheId,
     rawImages,
+    hasWorkingFloorProxy,
     cacheWritePromise: Promise.allSettled(bgTasks).then(() => undefined),
   };
 }

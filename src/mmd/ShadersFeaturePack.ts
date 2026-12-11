@@ -1,14 +1,9 @@
 export const SHADER_PACK_TYPES_TS = `import * as THREE from 'three';
 
 export type ShaderId =
+  | 'matte'
   | 'metallic'
-  | 'toon'
-  | 'simple_anime'
-  | 'dlss5'
-  | 'ue5_pbr'
-  | 'bodycam'
-  | 'wet_clearcoat'
-  | 'rtx_studio';
+  | 'blender_wet_sugarcoat';
 
 export interface ShaderPresetInfo {
   id: ShaderId;
@@ -23,32 +18,32 @@ export interface ShaderParams {
   saturation: number;
   contrast: number;
   lightAzimuth: number;
-  lightElevation: number;     // 10 to 85 degrees light height
-  keyLightTint: string;       // Hex tint for key studio light
+  lightElevation: number;
+  keyLightTint: string;
   rimIntensity: number;
   glossiness: number;
   specularIntensity: number;
-  // Metallic Shader settings
+  aoStrength: number;
+  exposure: number;
+  matteVelvet: number;
+  matteMicroGrain: number;
+  matteScatter: number;
+  sssStrength: number;
   metallic: number;
-  // Toon Shader settings
-  toonSteps: number;          // 2 to 5 cel bands
-  toonSoftness: number;       // 0.01 to 0.25 band edge feather
-  shadowDepth: number;        // shadow tint / darkness
-  // Simple Anime Shader settings
-  animeWarmth: number;        // 0.0 to 1.5 warm skin/fill lift
-  animeHairSpec: number;      // 0.0 to 1.8 anime specular ribbon
-  // DLSS5 Shader settings
-  dlssSharpness: number;      // 0.0 to 1.5 micro-detail clarity
-  dlssClarity: number;        // 0.0 to 1.5 local contrast & crispness
-  dlssSkinGlow: number;       // 0.0 to 1.5 subtle SSS & polish
-  // Realistic PBR / Ray / Skin / Bodycam Shader settings
-  sssStrength: number;        // 0.0 to 1.8 subsurface scatter bleed
-  clearcoat: number;          // 0.0 to 1.5 dual-layer clearcoat / wet sheen
-  aoStrength: number;         // 0.0 to 1.5 micro-cavity ambient occlusion
-  exposure: number;           // 0.55 to 1.65 linear HDR exposure
-  bodycamBeam: number;        // 0.0 to 2.0 co-axial chest-mounted light beam
-  bodycamGrit: number;        // 0.0 to 1.5 micro-surface grit & edge relief
-  bodycamGrain: number;       // 0.0 to 1.5 shadow-weighted CMOS ISO sensor grain
+  dlssSharpness: number;
+  dlssClarity: number;
+  metalAnisotropy: number;
+  metalChromeDepth: number;
+  clearcoat: number;
+  wetSeeThrough: number;
+  rainDropletDensity: number;
+  rainDropletSize: number;
+  rainSlideSpeed: number;
+  sugarcoatSparkle: number;
+  sugarcoatRoughness: number;
+  wetEdgeFresnel: number;
+  wetRefractionIor: number;
+  wetAbsorption: number;
 }
 
 export type LightPresetTint = 'warm' | 'daylight' | 'cyan' | 'magenta' | 'sunset';
@@ -199,10 +194,15 @@ export interface UiHudSettings {
 export const SHADER_PACK_ENGINE_HOOK_TS = `import * as THREE from 'three';
 import { LoadedMMDModel, ShaderId, ShaderParams } from '../types';
 import {
+  AdvancedRenderConfig,
+  createDefaultAdvancedRenderConfig,
+} from './AdvancedRenderConfig';
+import {
   applyShaderPresetToModel,
   createGlobalShaderUniforms,
   DEFAULT_PER_SHADER_PARAMS,
   JiggleShaderUniforms,
+  syncAdvancedRenderUniforms,
 } from './ShaderLibrary';
 
 export interface ShaderBoundSlot {
@@ -211,13 +211,14 @@ export interface ShaderBoundSlot {
 }
 
 /**
- * Minimal standalone 3D Engine hook for the MMD Studio Shaders pack.
- * Drop into any Three.js render loop to bind materials, update presets,
- * position the studio key light, and sync per-frame view-space light direction.
+ * Standalone 3D Engine hook for the MMD Studio Shaders & Mobile Render Pipeline.
+ * Binds model materials, syncs AdvancedRenderConfig (Skin SSS, Wet Coat, Dual-Lobe Hair,
+ * Anime Toon/Outline), and keeps per-frame view-space lighting in sync for WebGL2/mobile GPUs.
  */
 export class ShaderEngineController {
-  shaderId: ShaderId = 'ue5_pbr';
-  shaderParams: ShaderParams = { ...DEFAULT_PER_SHADER_PARAMS.ue5_pbr };
+  shaderId: ShaderId = 'matte';
+  shaderParams: ShaderParams = { ...DEFAULT_PER_SHADER_PARAMS.matte };
+  advancedRender: AdvancedRenderConfig = createDefaultAdvancedRenderConfig();
 
   createUniforms(): JiggleShaderUniforms {
     return createGlobalShaderUniforms();
@@ -228,10 +229,12 @@ export class ShaderEngineController {
     keyLight: THREE.DirectionalLight,
     camera: THREE.Camera,
     id: ShaderId,
-    params: ShaderParams
+    params: ShaderParams,
+    advanced: AdvancedRenderConfig = this.advancedRender
   ): void {
     this.shaderId = id;
     this.shaderParams = params;
+    this.advancedRender = advanced;
 
     const azRad = THREE.MathUtils.degToRad(params.lightAzimuth);
     const elRad = THREE.MathUtils.degToRad(params.lightElevation ?? 42);
@@ -248,7 +251,8 @@ export class ShaderEngineController {
 
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
-      applyShaderPresetToModel(slot.model, id, params, slot.uniforms);
+      applyShaderPresetToModel(slot.model, id, params, slot.uniforms, advanced);
+      syncAdvancedRenderUniforms(slot.uniforms, advanced, slot.model);
       slot.uniforms.uLightDirView.value
         .copy(slot.uniforms.uLightDir.value)
         .transformDirection(camera.matrixWorldInverse)
@@ -333,80 +337,57 @@ export const SHADER_PACK_CSS = `:root {
 
 export const SHADER_PACK_ASSETS_README = `Assets Note — [SHADERS] Feature Pack
 ====================================
-All 8 shaders (UE5 PBR, Bodycam FPS, Wet Clearcoat, RTX GI Studio, Metallic,
-Toon Cel, Simple Anime, DLSS5) synthesize lighting, micro-cavity AO, dome IBL
-softboxes, clearcoat, subsurface scatter, and CMOS sensor grit/grain purely in
-GLSL fragment/vertex code.
+Includes 3 calibrated shader modes:
+1. Matte (UE5 Velvet & Porcelain PBR)
+2. Metallic (DLSS5 Crisp Anisotropic Chrome BRDF)
+3. Blender Wet & Sugarcoat (4K Rain Droplets + Crystal Sugarcoat + Translucent See-Through Depth)
 
-Zero external image, LUT, or environment HDR texture files are required.
+Includes the 4K seamless droplet & sugarcoat detail texture at:
+  src/assets/images/wet_sugarcoat_droplets_4k_1796861594619.jpg
 Model diffuse maps passed into createMMDShaderMaterial(..., map, ...) are
 read dynamically from your loaded 3D model materials.
 `;
 
-export const SHADER_PACK_FEATURE_MANIFEST_MD = `# Feature Manifest — [SHADERS] Standalone Feature Pack
+export const SHADER_PACK_FEATURE_MANIFEST_MD = `# Feature Manifest — [SHADERS] Advanced MMD Rendering & Shader System
 
-This package contains **only** the Shader Pipeline & Shaders UI from MMD Studio, extracted as a clean, drop-in TypeScript/React/Three.js feature module.
+This package contains the latest Shader, Advanced Material Roles (Skin SSS, Wet Clearcoat, Dual-Lobe Hair, Anime Toon/Outline), Mobile PostFX, and Shaders UI from MMD Studio, extracted directly from the live workspace.
 
 ---
 
 ## 1. Exact Dependencies & NPM Packages
 
-| Package | Version | Purpose |
-| --- | --- | --- |
-| \`three\` | \`^0.187.0\` | WebGL renderer, \`MeshStandardMaterial\`, \`onBeforeCompile\` shader hooks, light & vector math |
-| \`@types/three\` | \`^0.187.0\` | TypeScript definitions for Three.js |
-| \`react\` | \`^19.0.1\` | UI state & memoized shader editor panel |
-| \`react-dom\` | \`^19.0.1\` | React DOM bindings |
-| \`lucide-react\` | \`^0.546.0\` | Icons used in \`ShadersTab\` and \`SliderRow\` |
-| \`tailwindcss\` | \`^4.3.3\` | Utility classes used by \`ShadersTab\` and \`SliderRow\` |
+| Package | Purpose |
+| --- | --- |
+| \`three\` | WebGL2 renderer, \`MeshStandardMaterial\`, \`onBeforeCompile\` shader hooks, light & vector math |
+| \`@types/three\` | TypeScript definitions for Three.js |
+| \`react\` / \`react-dom\` | UI state & memoized shader editor panels |
+| \`lucide-react\` | Icons used in \`ShadersTab\` and \`render/*\` panels |
+| \`tailwindcss\` | Utility classes used by \`ShadersTab\` and \`SliderRow\` |
 
 ---
 
 ## 2. Exported Files & Roles
 
 - \`src/mmd/ShaderLibrary.ts\`
-  Core shader engine: defines the 8 shader presets (\`ue5_pbr\`, \`bodycam\`, \`wet_clearcoat\`, \`rtx_studio\`, \`metallic\`, \`toon\`, \`simple_anime\`, \`dlss5\`), \`DEFAULT_PER_SHADER_PARAMS\`, \`createDefaultShaderSettingsMap()\`, \`createGlobalShaderUniforms()\`, \`createMMDShaderMaterial()\`, \`applyShaderPresetToModel()\`, \`syncAnatomyUniforms()\`, and Mali-G57 / FP16-optimized vertex & fragment GLSL kernels.
+  Core shader & material engine: 3 shader presets (\`matte\`, \`metallic\`, \`blender_wet_sugarcoat\`), 4K droplet height/sparkle map sampling, translucent see-through subsurface scatter, per-material role uniforms, dual-lobe hair, wrapped SSS skin, Fresnel wet clearcoat, MMD toon shading, and \`mmd-opt-v24\` compiled program caching.
+- \`src/mmd/AdvancedRenderConfig.ts\`
+  Typed configuration & presets for Advanced Skin Shader, Wet Clearcoat, Dual-Lobe Anisotropic Hair, Anime Toon & Outline, Three-Point Lighting Rig, Mobile Post-Processing (\`fast_rgba8\` + \`mediump\` Kawase bloom/DOF/vignette/tonemapping), Quality Tiers, and Per-Material Slot Overrides.
+- \`src/mmd/MobilePostFX.ts\`
+  Phone-optimized dual-Kawase Bloom + Screen-space AO / Tone Mapping / Color Grading / Vignette post-processing passes (\`fast_rgba8\` default on mobile GPUs).
 - \`src/mmd/ShaderEngineHook.ts\`
-  Lightweight standalone Three.js controller (\`ShaderEngineController\`) extracted from the main stage engine. Shows how to apply shader presets, orient the directional key light from \`lightAzimuth\`/\`lightElevation\`, and update \`uTime\` + view-space \`uLightDirView\` each frame.
-- \`src/components/dock/ShadersTab.tsx\`
-  React UI panel displaying the horizontal shader preset selector, stage backdrop/grid/axes/shadow/fog toggles, studio key light tint swatches, slider lock toggle, reset button, and per-shader parameter sliders.
-- \`src/components/dock/SliderRow.tsx\`
-  Touch-safe custom range slider with reset button and drag guard used by \`ShadersTab\`.
-- \`src/mmd/UiTheme.ts\`
-  Provides \`setUiSliderDragging\` required by \`SliderRow.tsx\` plus optional CSS variable theme syncing (\`syncUiThemeEffects\`).
+  Standalone Three.js controller (\`ShaderEngineController\`) uniting \`ShaderLibrary\` + \`AdvancedRenderConfig\`.
+- \`src/components/dock/ShadersTab.tsx\` & \`src/components/dock/render/*.tsx\`
+  React UI panels (\`SkinShaderPanel\`, \`WetCoatPanel\`, \`HairShaderPanel\`, \`ToonOutlinePanel\`, \`LightingRigPanel\`, \`MaterialSlotsPanel\`, \`ShaderPerfDocsPanel\`).
+- \`src/components/dock/SliderRow.tsx\` & \`src/mmd/UiTheme.ts\`
+  Touch-safe custom slider row and CSS variable theme syncing.
 - \`src/types.ts\`
-  Strictly scoped TypeScript interfaces and union types used by the shader system (\`ShaderId\`, \`ShaderParams\`, \`ShaderPresetInfo\`, \`LightPresetTint\`, \`StageBackdrop\`, \`LoadedMMDModel\`, \`UiHudSettings\`).
-- \`src/styles/shader-ui.css\`
-  Minimal CSS utility classes (\`.neon-ui\`, \`.neon-cyan\`, \`.neon-pink\`, \`.neon-green\`, \`.neon-amber\`, \`.studio-hscroll\`, \`.font-mono-tabular\`) and CSS custom properties styled by \`ShadersTab\` and \`SliderRow\`.
-- \`assets/README.md\`
-  Confirms all shaders are 100% procedural GLSL with no external PNG/HDR texture assets required.
+  Live workspace TypeScript definitions.
+- \`docs/SHADER_ARCHITECTURE.md\`
+  Mobile WebGL2 bottleneck guide, GPU budget notes, and shader architecture docs.
 
 ---
 
-## 3. State & Props Expected
-
-### App / Engine State
-\`\`\`ts
-const [shaderId, setShaderId] = useState<ShaderId>('ue5_pbr');
-const [shaderSettings, setShaderSettings] = useState<Record<ShaderId, ShaderParams>>(
-  () => createDefaultShaderSettingsMap()
-);
-\`\`\`
-
-### \`<ShadersTab />\` Props (\`ShadersTabProps\`)
-- \`shaderId: ShaderId\` — Currently active preset ID.
-- \`shaderParams: ShaderParams\` — Active parameters for \`shaderId\` (\`shaderSettings[shaderId]\`).
-- \`backdrop: StageBackdrop\` — Current scene backdrop selector state.
-- \`showGrid\`, \`showAxes\`, \`shadowsEnabled\`, \`fogEnabled: boolean\` — Scene toggle flags.
-- \`locked: boolean\` & \`onToggleLock: () => void\` — Prevents accidental mobile scroll-drags on sliders.
-- \`onSelectShader: (id: ShaderId) => void\`
-- \`onShaderChange: (id: ShaderId, params: ShaderParams) => void\`
-- \`onResetShader: (id: ShaderId) => void\`
-- \`onBackdropChange\`, \`onToggleGrid\`, \`onToggleAxes\`, \`onToggleShadows\`, \`onToggleFog\`
-
----
-
-## 4. Hooking Into Your 3D Engine & UI
+## 3. Hooking Into Your 3D Engine & UI
 
 1. **Create Shared Uniforms & Materials when Loading a Mesh/Model**:
    \`\`\`ts
@@ -423,18 +404,13 @@ const [shaderSettings, setShaderSettings] = useState<Record<ShaderId, ShaderPara
      uniforms
    );
    \`\`\`
-   Assign those materials to your model meshes and store originals in \`model.originalMaterials\`.
 
-2. **Apply Preset / Slider Updates**:
-   Call \`shaderController.applyShader(slots, keyLight, camera, shaderId, params)\` (or call \`applyShaderPresetToModel(model, shaderId, params, uniforms)\` directly) whenever \`onSelectShader\`, \`onShaderChange\`, or \`onResetShader\` fires. Switching between \`ShaderId\` modes sets \`mat.userData.shaderId\` and \`mat.needsUpdate = true\` with cached GLSL program keys (\`mmd-opt-v19-<shaderId>\`).
+2. **Apply Shader Preset & Advanced Render Config**:
+   Call \`shaderController.applyShader(slots, keyLight, camera, shaderId, params, advancedRender)\` whenever shader or material settings change.
 
 3. **Sync Per-Frame Camera-Space Lighting**:
    Inside your \`requestAnimationFrame\` loop before \`renderer.render(scene, camera)\`, call:
    \`\`\`ts
    shaderController.syncPerFrame(slots, camera, elapsedSeconds);
    \`\`\`
-   This transforms \`uLightDir\` into \`uLightDirView\` once per frame on CPU so fragment shaders skip expensive matrix inversions per pixel.
-
-4. **Mount the UI Panel**:
-   Import \`./styles/shader-ui.css\` alongside Tailwind CSS and render \`<ShadersTab ... />\` bound to your \`shaderId\` and \`shaderSettings[shaderId]\` state.
 `;

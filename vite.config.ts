@@ -39,6 +39,7 @@ function collectProjectSourceFiles(): Record<string, string> {
     'package.json',
     'tsconfig.json',
     'vite.config.ts',
+    'server.ts',
     '.env.example',
     '.gitignore',
   ];
@@ -69,6 +70,7 @@ function collectProjectSourceFiles(): Record<string, string> {
       }
     }
   };
+  walkDir('docs');
   walkDir('public');
   walkDir('src');
   return files;
@@ -79,6 +81,31 @@ function sourceArchivePlugin(): Plugin {
   const RESOLVED_ID = `\0${VIRTUAL_ID}`;
   return {
     name: 'mmd-source-archive',
+    configureServer(server) {
+      server.middlewares.use('/source-archive.json', (req, res) => {
+        try {
+          const files = collectProjectSourceFiles();
+          const rawBuf = Buffer.from(JSON.stringify(files), 'utf-8');
+          const acceptEnc = String(req.headers['accept-encoding'] || '');
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          if (acceptEnc.includes('gzip')) {
+            const gz = zlib.gzipSync(rawBuf, { level: 5 });
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Content-Length', String(gz.length));
+            res.end(gz);
+          } else {
+            res.setHeader('Content-Length', String(rawBuf.length));
+            res.end(rawBuf);
+          }
+        } catch (err) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Source snapshot failed' }));
+        }
+      });
+    },
     resolveId(id) {
       if (id === VIRTUAL_ID) return RESOLVED_ID;
       return null;

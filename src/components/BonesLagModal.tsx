@@ -51,11 +51,8 @@ export const BonesLagModal: React.FC<BonesLagModalProps> = React.memo((props) =>
   const drawSeverity: LagCard['severity'] =
     stats.drawCalls > 65 ? 'hot' : stats.drawCalls > 32 ? 'warn' : 'ok';
   const shaderHeavy =
-    stats.shaderId === 'rtx_studio' ||
-    stats.shaderId === 'wet_clearcoat' ||
-    stats.shaderId === 'ue5_pbr' ||
-    stats.shaderId === 'bodycam' ||
-    stats.shaderId === 'dlss5';
+    stats.shaderId === 'blender_wet_sugarcoat' ||
+    stats.shaderId === 'metallic';
 
   const lagReasons: LagCard[] = [
     {
@@ -100,8 +97,8 @@ export const BonesLagModal: React.FC<BonesLagModalProps> = React.memo((props) =>
       severity: stats.perfMode === 'native_max' || shaderHeavy ? 'warn' : 'ok',
       metricText: `DPR ${stats.pixelRatio}x · Shader: ${stats.shaderId}`,
       explanation:
-        'High-DPI mobile screens (Native Max) push up to 4x as many fragments per frame. Heavy shaders (UE5 PBR, RTX Studio, Clearcoat, Bodycam) compute BRDF + reflection + micro-AO on every pixel.',
-      tip: 'Use G96 60FPS mode so DPR adapts automatically, or switch to Simple Anime / Toon shader for 2x fragment speed.',
+        'High-DPI mobile screens (Native Max) push up to 4x as many fragments per frame. Heavy shaders (Blender Wet & Sugarcoat, Metallic Chrome) compute extra 4K droplet normals, BRDF & studio reflections per pixel.',
+      tip: 'Use G96 60FPS mode so DPR adapts automatically, or switch to the lightweight Matte shader for faster fragment fill.',
     },
     {
       id: 'browser',
@@ -283,15 +280,15 @@ export const BonesLagModal: React.FC<BonesLagModalProps> = React.memo((props) =>
                 {stats.shadowsEnabled ? 'Turn Shadows OFF (Fast)' : 'Shadows Already OFF'}
               </button>
               <button
-                onClick={() => onSwitchFastShader('simple_anime')}
+                onClick={() => onSwitchFastShader('matte')}
                 className={`min-h-[26px] px-2.5 rounded border text-[10px] font-semibold flex items-center gap-1 ${
-                  stats.shaderId === 'simple_anime'
+                  stats.shaderId === 'matte'
                     ? 'border-white bg-zinc-800/85 neon-cyan'
                     : 'border-white/40 bg-[#090b0f] neon-ui'
                 }`}
               >
                 <Sparkles className="w-3 h-3" />
-                <span>Use Fast Simple Anime Shader</span>
+                <span>Use Fast Matte Shader</span>
               </button>
             </div>
           </div>

@@ -1,6 +1,15 @@
 import React from 'react';
-import { Monitor, Sliders, Sparkles, Sun, Video } from 'lucide-react';
+import { Cpu, Monitor, RotateCcw, Sliders, Sparkles, Sun, Video } from 'lucide-react';
 import { ResolutionPreset } from '../../types';
+import {
+  AdvancedRenderConfig,
+  PostFxPrecisionTier,
+  QUALITY_PROFILE_PRESETS,
+  RenderQualityPresetId,
+  ShaderComplexityTier,
+  ShadowQualityTier,
+  TextureResolutionTier,
+} from '../../mmd/AdvancedRenderConfig';
 import { SliderRow } from './SliderRow';
 
 export interface RenderingTabProps {
@@ -14,6 +23,8 @@ export interface RenderingTabProps {
   shadowsEnabled: boolean;
   onToggleShadows: () => void;
   onOpenExportTab: () => void;
+  advancedRender: AdvancedRenderConfig;
+  onAdvancedRenderChange: (next: AdvancedRenderConfig) => void;
 }
 
 const TRUE_NATIVE_FPS_OPTIONS: { id: ResolutionPreset; label: string }[] = [
@@ -23,6 +34,39 @@ const TRUE_NATIVE_FPS_OPTIONS: { id: ResolutionPreset; label: string }[] = [
   { id: 'true_native_40', label: '40 FPS' },
   { id: 'true_native_45', label: '45 FPS' },
   { id: 'true_native_60', label: '60 FPS' },
+];
+
+const QUALITY_PRESETS: { id: RenderQualityPresetId; label: string }[] = [
+  { id: 'low_battery', label: 'Battery' },
+  { id: 'balanced_mobile', label: 'Balanced' },
+  { id: 'high_studio', label: 'High Studio' },
+  { id: 'ultra_cinema', label: 'Ultra' },
+];
+
+const COMPLEXITY_TIERS: { id: ShaderComplexityTier; label: string }[] = [
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'standard', label: 'Standard' },
+  { id: 'full', label: 'Full' },
+];
+
+const TEXTURE_TIERS: { id: TextureResolutionTier; label: string }[] = [
+  { id: '512', label: '512' },
+  { id: '1024', label: '1024' },
+  { id: '2048', label: '2048' },
+  { id: 'native', label: 'Native' },
+];
+
+const SHADOW_TIERS: { id: ShadowQualityTier; label: string }[] = [
+  { id: 'off', label: 'Off' },
+  { id: '512', label: '512' },
+  { id: '1024', label: '1024' },
+  { id: '2048', label: '2048' },
+];
+
+const POSTFX_PRECISION_TIERS: { id: PostFxPrecisionTier; label: string }[] = [
+  { id: 'fast_rgba8', label: 'RGBA8 Fast' },
+  { id: 'balanced', label: 'HalfFloat' },
+  { id: 'cinema_hdr', label: 'HDR Studio' },
 ];
 
 export const RenderingTab: React.FC<RenderingTabProps> = React.memo((props) => {
@@ -37,6 +81,8 @@ export const RenderingTab: React.FC<RenderingTabProps> = React.memo((props) => {
     shadowsEnabled,
     onToggleShadows,
     onOpenExportTab,
+    advancedRender,
+    onAdvancedRenderChange,
   } = props;
 
   const isTrueNativeActive = resolutionPreset.startsWith('true_native_');
@@ -44,6 +90,15 @@ export const RenderingTab: React.FC<RenderingTabProps> = React.memo((props) => {
   const deviceDpr = typeof window !== 'undefined' ? +(window.devicePixelRatio || 1).toFixed(2) : 1;
   const effectiveScale = Math.max(0.5, Number((deviceDpr * customResolutionScale).toFixed(2)));
   const scalePct = Math.round(customResolutionScale * 100);
+  const q = advancedRender.quality;
+  const qDef = QUALITY_PROFILE_PRESETS[q.presetId] ?? QUALITY_PROFILE_PRESETS.balanced_mobile;
+
+  const patchQuality = (patch: Partial<typeof q>) => {
+    onAdvancedRenderChange({
+      ...advancedRender,
+      quality: { ...q, ...patch },
+    });
+  };
 
   return (
     <div className="space-y-2.5 text-xs">
@@ -113,6 +168,178 @@ export const RenderingTab: React.FC<RenderingTabProps> = React.memo((props) => {
               if (!isAdjusterActive) onResolutionPresetChange('custom');
               onCustomResolutionChange(customResolutionScale, fps);
             }}
+          />
+        </div>
+      </div>
+
+      {/* Shader & Mobile GPU Quality Profile (11 Adjustable Properties) */}
+      <div className="p-2 rounded-lg border border-white/25 bg-[#090b0f]/80 space-y-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="metallic-title-plate font-bold text-[10px] neon-cyan flex items-center gap-1">
+            <Cpu className="w-3 h-3" /> Mobile Shader &amp; GPU Quality
+          </span>
+          <button
+            onClick={() =>
+              onAdvancedRenderChange({
+                ...advancedRender,
+                quality: { ...QUALITY_PROFILE_PRESETS.balanced_mobile },
+              })
+            }
+            className="min-h-[22px] px-1.5 rounded border border-white/30 bg-[#0d1016] neon-ui text-[9px] font-semibold flex items-center gap-0.5"
+          >
+            <RotateCcw className="w-2.5 h-2.5" /> Reset
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          {QUALITY_PRESETS.map((qp) => (
+            <button
+              key={qp.id}
+              onClick={() =>
+                onAdvancedRenderChange({
+                  ...advancedRender,
+                  quality: { ...QUALITY_PROFILE_PRESETS[qp.id] },
+                })
+              }
+              className={`min-h-[22px] px-1.5 rounded border text-[9.5px] font-semibold transition-colors ${
+                q.presetId === qp.id
+                  ? 'border-white bg-zinc-800/90 neon-cyan'
+                  : 'border-white/25 bg-[#0d1016] neon-ui hover:border-white/55'
+              }`}
+            >
+              {qp.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-1.5 pt-1 border-t border-white/15">
+          <div className="text-[9px] neon-ui opacity-75">Shader Complexity Variant</div>
+          <div className="grid grid-cols-3 gap-1">
+            {COMPLEXITY_TIERS.map((ct) => (
+              <button
+                key={ct.id}
+                onClick={() => patchQuality({ shaderComplexity: ct.id })}
+                className={`min-h-[22px] px-1.5 rounded border text-[9.5px] font-semibold ${
+                  q.shaderComplexity === ct.id
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/25 bg-[#0d1016] neon-ui'
+                }`}
+              >
+                {ct.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-[9px] neon-ui opacity-75">Texture Resolution Ceiling &amp; Shadow Cap</div>
+          <div className="grid grid-cols-4 gap-1">
+            {TEXTURE_TIERS.map((tt) => (
+              <button
+                key={`tex-${tt.id}`}
+                onClick={() => patchQuality({ textureResolutionTier: tt.id })}
+                className={`min-h-[22px] px-1.5 rounded border text-[9.5px] font-semibold font-mono-tabular ${
+                  q.textureResolutionTier === tt.id
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/25 bg-[#0d1016] neon-ui'
+                }`}
+              >
+                {tt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-4 gap-1">
+            {SHADOW_TIERS.map((st) => (
+              <button
+                key={`qs-${st.id}`}
+                onClick={() => patchQuality({ shadowQuality: st.id })}
+                className={`min-h-[22px] px-1.5 rounded border text-[9.5px] font-semibold font-mono-tabular ${
+                  q.shadowQuality === st.id
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/25 bg-[#0d1016] neon-ui'
+                }`}
+              >
+                Shd {st.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1">
+            {POSTFX_PRECISION_TIERS.map((pf) => (
+              <button
+                key={pf.id}
+                onClick={() => patchQuality({ postFxPrecision: pf.id })}
+                className={`min-h-[22px] px-1.5 rounded border text-[9.5px] font-semibold ${
+                  q.postFxPrecision === pf.id
+                    ? 'border-white bg-zinc-800/90 neon-cyan'
+                    : 'border-white/25 bg-[#0d1016] neon-ui'
+                }`}
+              >
+                {pf.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              onClick={() => patchQuality({ dynamicResolutionEnabled: !q.dynamicResolutionEnabled })}
+              className={`min-h-[24px] px-2 rounded border text-[9.5px] font-semibold ${
+                q.dynamicResolutionEnabled
+                  ? 'border-white bg-zinc-800/90 neon-cyan'
+                  : 'border-white/25 bg-[#0d1016] neon-ui opacity-70'
+              }`}
+            >
+              Dynamic Res: {q.dynamicResolutionEnabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={() => patchQuality({ outlinePassEnabled: !q.outlinePassEnabled })}
+              className={`min-h-[24px] px-2 rounded border text-[9.5px] font-semibold ${
+                q.outlinePassEnabled
+                  ? 'border-white bg-zinc-800/90 neon-cyan'
+                  : 'border-white/25 bg-[#0d1016] neon-ui opacity-70'
+              }`}
+            >
+              Outline Pass: {q.outlinePassEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <SliderRow
+            label="Dynamic Res Target FPS"
+            value={q.dynamicResTargetFps}
+            defaultValue={qDef.dynamicResTargetFps}
+            min={24}
+            max={60}
+            step={2}
+            unit=" FPS"
+            onChange={(v) => patchQuality({ dynamicResTargetFps: v })}
+          />
+          <SliderRow
+            label="Dynamic Res Min Scale"
+            value={Math.round(q.dynamicResMinScale * 100)}
+            defaultValue={Math.round(qDef.dynamicResMinScale * 100)}
+            min={40}
+            max={95}
+            step={5}
+            unit="%"
+            onChange={(v) => patchQuality({ dynamicResMinScale: v / 100 })}
+          />
+          <SliderRow
+            label="Texture Anisotropy"
+            value={q.maxAnisotropy}
+            defaultValue={qDef.maxAnisotropy}
+            min={1}
+            max={8}
+            step={1}
+            unit="x"
+            onChange={(v) => patchQuality({ maxAnisotropy: v })}
+          />
+          <SliderRow
+            label="Specular Anti-Aliasing"
+            value={q.specularAntialiasing}
+            defaultValue={qDef.specularAntialiasing}
+            min={0}
+            max={1.5}
+            step={0.05}
+            onChange={(v) => patchQuality({ specularAntialiasing: v })}
           />
         </div>
       </div>
@@ -198,3 +425,4 @@ export const RenderingTab: React.FC<RenderingTabProps> = React.memo((props) => {
     </div>
   );
 });
+

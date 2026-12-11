@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -8,8 +8,10 @@ import {
   Download,
   Film,
   FolderOpen,
+  GripHorizontal,
   Layers,
   Monitor,
+  Move,
   Palette,
   Pause,
   Play,
@@ -21,7 +23,6 @@ import {
   Unlock,
   Volume2,
   VolumeX,
-  Waves,
 } from 'lucide-react';
 import {
   AutoCenterMode,
@@ -40,8 +41,8 @@ import {
   DockTab,
   ExperimentalSettings,
   ExtendedPosePreset,
+  FloorGroundingConfig,
   ImportedAudioTrack,
-  JellySnakePhysicsConfig,
   LastUsedResourcesSnapshot,
   LoadedMMDModel,
   ModelPartInfo,
@@ -63,9 +64,16 @@ import {
   UiHudSettings,
   VideoExportQuality,
   VmdCameraAdaptConfig,
+  WindowSnapMode,
+  ZipExportConfig,
   ZZZCustomPreset,
   ZZZPhysicsConfig,
 } from '../types';
+import {
+  AdvancedRenderConfig,
+  MaterialSlotOverride,
+  MaterialSlotSummary,
+} from '../mmd/AdvancedRenderConfig';
 import { SimpleCameraRecipe } from '../mmd/CameraPresets';
 import { NeonOutlineOrbit } from './NeonOutlineOrbit';
 import { ImportTab } from './dock/ImportTab';
@@ -78,7 +86,6 @@ import { ExportTab } from './dock/ExportTab';
 import { StagesTab, ImportedStageMorphItem, ImportedStageStatsInfo } from './dock/StagesTab';
 import { MotionEditorTab } from './dock/MotionEditorTab';
 import { ExperimentalTab } from './dock/ExperimentalTab';
-import { JellyPhysicsTab } from './dock/JellyPhysicsTab';
 
 export interface StudioDockProps {
   activeTab: DockTab;
@@ -145,6 +152,9 @@ export interface StudioDockProps {
   onClearCameraVMD: () => void;
   onVmdCameraAdaptChange: (cfg: VmdCameraAdaptConfig) => void;
   onResetVmdCameraAdapt: () => void;
+  floorGrounding: FloorGroundingConfig;
+  onFloorGroundingChange: (cfg: FloorGroundingConfig) => void;
+  onResetFloorGrounding: () => void;
 
   // Audio & LipSync
   audioTrack: ImportedAudioTrack | null;
@@ -233,7 +243,6 @@ export interface StudioDockProps {
   zzzPhysics: ZZZPhysicsConfig;
   secondPhysics: SecondJiggleConfig;
   pmxBulletPhysics: PMXBulletPhysicsConfig;
-  jellySnakePhysics: JellySnakePhysicsConfig;
   pmxBulletStats?: { total: number; dynamic: number; kinematic: number; joints: number };
   zzzCustomPresets: ZZZCustomPreset[];
   secondCustomPresets: SecondJiggleCustomPreset[];
@@ -244,7 +253,6 @@ export interface StudioDockProps {
   onZzzPhysicsChange: (cfg: ZZZPhysicsConfig) => void;
   onSecondPhysicsChange: (cfg: SecondJiggleConfig) => void;
   onPmxBulletPhysicsChange: (cfg: PMXBulletPhysicsConfig) => void;
-  onJellySnakePhysicsChange: (cfg: JellySnakePhysicsConfig) => void;
   onTriggerImpulse: (target: TapJiggleZone) => void;
   onExportVaultBackup: () => void;
   onImportVaultBackup: (file: File) => Promise<void>;
@@ -269,6 +277,12 @@ export interface StudioDockProps {
   onToggleFog: () => void;
   showFreeViewHud: boolean;
   onToggleFreeViewHud: () => void;
+  advancedRender: AdvancedRenderConfig;
+  onAdvancedRenderChange: (next: AdvancedRenderConfig) => void;
+  materialSlots: MaterialSlotSummary[];
+  onMaterialSlotOverride: (materialIndex: number, patch: Partial<MaterialSlotOverride>) => void;
+  onResetMaterialOverrides: () => void;
+  onAutoDetectMaterialRoles: () => void;
 
   // Pose & Bone Editor
   showSkeleton: boolean;
@@ -317,6 +331,11 @@ export interface StudioDockProps {
   showFloatingFps: boolean;
   onToggleFloatingFps: () => void;
   onResetFloatingFpsPos: () => void;
+
+  // Source Code & APK ZIP Extractor Config
+  zipExportConfig: ZipExportConfig;
+  onZipExportConfigChange: (next: ZipExportConfig) => void;
+  onResetZipExportConfig: () => void;
 
   // Stages, Motion Editor, Rendering & Experimental
   stageConfig: StageAdvancedConfig;
@@ -376,11 +395,6 @@ const MAIN_SECTIONS: MainSectionMeta[] = [
     icon: <Sparkles className="w-4 h-4" />,
   },
   {
-    id: 'jelly_physics',
-    label: 'Jelly Snake',
-    icon: <Waves className="w-4 h-4 text-cyan-300" />,
-  },
-  {
     id: 'motion',
     label: 'Motion Editor',
     icon: <Film className="w-4 h-4" />,
@@ -413,6 +427,83 @@ const MAIN_SECTIONS: MainSectionMeta[] = [
 ];
 
 const SPEED_STEPS = [0.25, 0.5, 1, 1.5, 2];
+
+const SNAP_CYCLE_ORDER: WindowSnapMode[] = [
+  'top_right',
+  'bottom_right',
+  'bottom_sheet',
+  'top_left',
+  'bottom_left',
+];
+
+function clampNum(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return Math.max(min, Math.min(max, v));
+}
+
+function resolveWindowMetrics(
+  viewportW: number,
+  viewportH: number,
+  measuredVisualH: number,
+  ui: UiHudSettings
+) {
+  const scale = clampNum(ui.windowScale ?? 0.75, 0.5, 1.1);
+  const baseW = clampNum(ui.windowWidthPx ?? 328, 250, 400);
+  const maxPct = clampNum(ui.windowMaxHeightPct ?? 78, 28, 90);
+  const snapMode: WindowSnapMode = ui.windowSnapMode ?? 'top_right';
+
+  const maxUnscaledW = Math.max(220, Math.floor((viewportW - 8) / scale));
+  const effWidth =
+    snapMode === 'bottom_sheet'
+      ? Math.max(240, Math.min(Math.max(baseW, 340), maxUnscaledW))
+      : Math.min(baseW, maxUnscaledW);
+
+  const visualW = Math.round(effWidth * scale);
+  const availVisualH = Math.max(120, viewportH - 12);
+  const visualMaxH = Math.round(clampNum((viewportH * maxPct) / 100, 120, availVisualH));
+  const effMaxH = Math.round(visualMaxH / scale);
+  const estVisualH =
+    measuredVisualH > 40 ? Math.min(measuredVisualH, visualMaxH) : Math.min(visualMaxH, Math.round(viewportH * 0.65));
+
+  const minX = 4;
+  const maxX = Math.max(minX, viewportW - visualW - 4);
+  const minY = 4;
+  const maxY = Math.max(minY, viewportH - estVisualH - 4);
+
+  let rawX = maxX - 2;
+  let rawY = Math.min(maxY, 48);
+
+  if (snapMode === 'top_left') {
+    rawX = 8;
+    rawY = 52;
+  } else if (snapMode === 'bottom_right') {
+    rawX = maxX - 2;
+    rawY = Math.max(48, viewportH - estVisualH - 6);
+  } else if (snapMode === 'bottom_left') {
+    rawX = 6;
+    rawY = Math.max(48, viewportH - estVisualH - 6);
+  } else if (snapMode === 'bottom_sheet') {
+    rawX = Math.round((viewportW - visualW) / 2);
+    rawY = Math.max(48, viewportH - estVisualH - 6);
+  } else if (snapMode === 'free') {
+    rawX = typeof ui.windowPosX === 'number' && ui.windowPosX >= 0 ? ui.windowPosX : rawX;
+    rawY = typeof ui.windowPosY === 'number' && ui.windowPosY >= 0 ? ui.windowPosY : rawY;
+  }
+
+  return {
+    scale,
+    effWidth,
+    effMaxH,
+    visualW,
+    estVisualH,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    x: Math.round(clampNum(rawX, minX, maxX)),
+    y: Math.round(clampNum(rawY, minY, maxY)),
+  };
+}
 
 export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
   const {
@@ -519,6 +610,9 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
     onUploadCameraVMD,
     onVmdCameraAdaptChange,
     onResetVmdCameraAdapt,
+    floorGrounding,
+    onFloorGroundingChange,
+    onResetFloorGrounding,
     importStatus,
     cachedAssets,
     onLoadCachedAsset,
@@ -536,7 +630,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
     zzzPhysics,
     secondPhysics,
     pmxBulletPhysics,
-    jellySnakePhysics,
     pmxBulletStats,
     zzzCustomPresets,
     secondCustomPresets,
@@ -547,7 +640,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
     onZzzPhysicsChange,
     onSecondPhysicsChange,
     onPmxBulletPhysicsChange,
-    onJellySnakePhysicsChange,
     onTriggerImpulse,
     onExportVaultBackup,
     onImportVaultBackup,
@@ -609,19 +701,215 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
     uiSettings,
     onUiSettingsChange,
     onResetUiSettings,
+    zipExportConfig,
+    onZipExportConfigChange,
+    onResetZipExportConfig,
     customResolutionScale,
     customTargetFps,
     onCustomResolutionChange,
   } = props;
 
-  const [uiScale, setUiScale] = useState<number>(0.75);
+  const uiSettingsRef = useRef(uiSettings);
+  uiSettingsRef.current = uiSettings;
+
+  const [viewportSize, setViewportSize] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 412,
+    h: typeof window !== 'undefined' ? window.innerHeight : 915,
+  }));
+  const [measuredVisualH, setMeasuredVisualH] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragPosRef = useRef<{ x: number; y: number } | null>(null);
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    dragOpacity: number;
+    moved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const updateViewport = () => {
+      setViewportSize((prev) =>
+        prev.w === window.innerWidth && prev.h === window.innerHeight
+          ? prev
+          : { w: window.innerWidth, h: window.innerHeight }
+      );
+    };
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', updateViewport);
+    };
+  }, []);
+
+  const winMetrics = resolveWindowMetrics(
+    viewportSize.w,
+    viewportSize.h,
+    measuredVisualH,
+    uiSettings
+  );
+
+  useLayoutEffect(() => {
+    if (collapsed || !panelRef.current) return;
+    const h = Math.round(panelRef.current.offsetHeight * winMetrics.scale);
+    if (h > 40 && Math.abs(h - measuredVisualH) > 4) {
+      setMeasuredVisualH(h);
+    }
+  });
+
+  const handleAdjustScale = useCallback(
+    (delta: number) => {
+      const cur = uiSettingsRef.current;
+      const nextScale = Number(clampNum((cur.windowScale ?? 0.75) + delta, 0.5, 1.1).toFixed(2));
+      onUiSettingsChange({ ...cur, windowScale: nextScale });
+    },
+    [onUiSettingsChange]
+  );
+
+  const handleCycleSnapMode = useCallback(() => {
+    const cur = uiSettingsRef.current;
+    const curSnap = cur.windowSnapMode ?? 'top_right';
+    const idx = SNAP_CYCLE_ORDER.indexOf(curSnap);
+    const nextSnap = SNAP_CYCLE_ORDER[(idx + 1) % SNAP_CYCLE_ORDER.length];
+    onUiSettingsChange({
+      ...cur,
+      windowSnapMode: nextSnap,
+      windowPosX: -1,
+      windowPosY: -1,
+    });
+  }, [onUiSettingsChange]);
+
+  const startWindowDrag = useCallback(
+    (e: React.PointerEvent<HTMLElement>, fromHeader: boolean) => {
+      const cur = uiSettingsRef.current;
+      if (cur.windowDraggable === false) return;
+      if (!fromHeader && cur.windowDragHeaderOnly !== false) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, input, select, textarea, a, label, [data-no-drag="true"]')) {
+        return;
+      }
+      if (!fromHeader && target && target.closest('.studio-scroll')) {
+        return;
+      }
+
+      const panelH = panelRef.current
+        ? Math.round(panelRef.current.offsetHeight * winMetrics.scale)
+        : winMetrics.estVisualH;
+      const freshMetrics = resolveWindowMetrics(viewportSize.w, viewportSize.h, panelH, cur);
+      const startPos = dragPosRef.current ?? { x: freshMetrics.x, y: freshMetrics.y };
+
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported pointer capture
+      }
+
+      const dragOpacity = clampNum(cur.windowDragOpacity ?? 0.72, 0.35, 1.0);
+      dragPosRef.current = { x: startPos.x, y: startPos.y };
+      dragSessionRef.current = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        originX: startPos.x,
+        originY: startPos.y,
+        minX: freshMetrics.minX,
+        maxX: freshMetrics.maxX,
+        minY: freshMetrics.minY,
+        maxY: freshMetrics.maxY,
+        dragOpacity,
+        moved: false,
+      };
+    },
+    [viewportSize.h, viewportSize.w, winMetrics.estVisualH, winMetrics.scale]
+  );
+
+  const moveWindowDrag = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const sess = dragSessionRef.current;
+    if (!sess || sess.pointerId !== e.pointerId) return;
+    const dx = e.clientX - sess.startClientX;
+    const dy = e.clientY - sess.startClientY;
+    if (!sess.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+    sess.moved = true;
+
+    const nx = Math.round(clampNum(sess.originX + dx, sess.minX, sess.maxX));
+    const ny = Math.round(clampNum(sess.originY + dy, sess.minY, sess.maxY));
+    dragPosRef.current = { x: nx, y: ny };
+
+    if (containerRef.current) {
+      containerRef.current.style.left = `${nx}px`;
+      containerRef.current.style.top = `${ny}px`;
+    }
+    if (panelRef.current) {
+      panelRef.current.style.opacity = String(sess.dragOpacity);
+    }
+  }, []);
+
+  const endWindowDrag = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const sess = dragSessionRef.current;
+      if (!sess || sess.pointerId !== e.pointerId) return;
+      dragSessionRef.current = null;
+
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+
+      if (panelRef.current) {
+        panelRef.current.style.opacity = '1';
+      }
+
+      const curPos = dragPosRef.current;
+      dragPosRef.current = null;
+      if (!sess.moved || !curPos) return;
+
+      const cur = uiSettingsRef.current;
+      let finalX = curPos.x;
+      let finalY = curPos.y;
+      if (cur.windowEdgeSnap !== false) {
+        const margin = clampNum(cur.windowEdgeSnapMargin ?? 14, 4, 32);
+        if (finalX - sess.minX <= margin) finalX = sess.minX;
+        else if (sess.maxX - finalX <= margin) finalX = sess.maxX;
+        if (finalY - sess.minY <= margin) finalY = sess.minY;
+        else if (sess.maxY - finalY <= margin) finalY = sess.maxY;
+      }
+
+      if (containerRef.current) {
+        containerRef.current.style.left = `${finalX}px`;
+        containerRef.current.style.top = `${finalY}px`;
+      }
+
+      onUiSettingsChange({
+        ...cur,
+        windowSnapMode: 'free',
+        windowPosX: finalX,
+        windowPosY: finalY,
+      });
+    },
+    [onUiSettingsChange]
+  );
+
+  const windowDraggable = uiSettings.windowDraggable !== false;
+  const windowCompact = Boolean(uiSettings.windowCompactMode);
+  const activePos = dragPosRef.current ?? { x: winMetrics.x, y: winMetrics.y };
 
   const [visitedTabs, setVisitedTabs] = useState<Record<DockTab, boolean>>(() => ({
     import: activeTab === 'import',
     resource_editor: activeTab === 'resource_editor',
     stages: activeTab === 'stages',
     physics: activeTab === 'physics',
-    jelly_physics: activeTab === 'jelly_physics',
     motion: activeTab === 'motion',
     shaders: activeTab === 'shaders',
     rendering: activeTab === 'rendering',
@@ -638,7 +926,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
 
   // Per-section scroll-safe precautions against accidental touch dragging while scrolling
   const [physicsLocked, setPhysicsLocked] = useState(false);
-  const [jellyLocked, setJellyLocked] = useState(false);
   const [shaderControlsLocked, setShaderControlsLocked] = useState(true);
   const [shapeLocked, setShapeLocked] = useState(true);
   const [poseLocked, setPoseLocked] = useState(true);
@@ -646,7 +933,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
   const [uiLocked, setUiLocked] = useState(false);
 
   const togglePhysicsLock = useCallback(() => setPhysicsLocked((l) => !l), []);
-  const toggleJellyLock = useCallback(() => setJellyLocked((l) => !l), []);
   const toggleShaderLock = useCallback(() => setShaderControlsLocked((l) => !l), []);
   const toggleShapeLock = useCallback(() => setShapeLocked((l) => !l), []);
   const togglePoseLock = useCallback(() => setPoseLocked((l) => !l), []);
@@ -655,7 +941,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
 
   const anySliderUnlocked =
     !physicsLocked ||
-    !jellyLocked ||
     !shaderControlsLocked ||
     !shapeLocked ||
     !poseLocked ||
@@ -665,7 +950,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
   const toggleAllSliderLocks = useCallback(() => {
     const nextLocked = anySliderUnlocked;
     setPhysicsLocked(nextLocked);
-    setJellyLocked(nextLocked);
     setShaderControlsLocked(nextLocked);
     setShapeLocked(nextLocked);
     setPoseLocked(nextLocked);
@@ -679,31 +963,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
       : physicsEngineMode === 'softbody_50'
         ? secondPhysics.enabled
         : zzzPhysics.enabled;
-
-  const classicPhysicsLabel =
-    physicsEngineMode === 'pmx_bullet'
-      ? 'PC Bullet'
-      : physicsEngineMode === 'softbody_50'
-        ? 'Soft-Body 50'
-        : 'ZZZ 120FPS';
-
-  const handleToggleClassicPhysics = useCallback(() => {
-    if (physicsEngineMode === 'pmx_bullet') {
-      onPmxBulletPhysicsChange({ ...pmxBulletPhysics, enabled: !pmxBulletPhysics.enabled });
-    } else if (physicsEngineMode === 'softbody_50') {
-      onSecondPhysicsChange({ ...secondPhysics, enabled: !secondPhysics.enabled });
-    } else {
-      onZzzPhysicsChange({ ...zzzPhysics, enabled: !zzzPhysics.enabled });
-    }
-  }, [
-    onPmxBulletPhysicsChange,
-    onSecondPhysicsChange,
-    onZzzPhysicsChange,
-    physicsEngineMode,
-    pmxBulletPhysics,
-    secondPhysics,
-    zzzPhysics,
-  ]);
 
   const cycleSpeed = useCallback(() => {
     const idx = SPEED_STEPS.indexOf(playbackSpeed);
@@ -724,21 +983,28 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
 
   return (
     <div
+      ref={containerRef}
       style={{
-        top: 'calc(max(8px, env(safe-area-inset-top, 8px)) + 40px)',
-        bottom: 'max(8px, env(safe-area-inset-bottom, 8px))',
-        right: 'max(6px, env(safe-area-inset-right, 6px))',
+        left: `${activePos.x}px`,
+        top: `${activePos.y}px`,
+        width: `${winMetrics.visualW}px`,
       }}
-      className="fixed z-20 flex flex-col items-end pointer-events-none neon-ui"
+      className="fixed z-20 pointer-events-none neon-ui"
     >
-      {/* Main Top-Right Customisable Neon Studio Panel */}
+      {/* Moveable Customisable Neon Studio Panel */}
       <div
+        ref={panelRef}
+        onPointerDown={(e) => startWindowDrag(e, false)}
+        onPointerMove={moveWindowDrag}
+        onPointerUp={endWindowDrag}
+        onPointerCancel={endWindowDrag}
         style={{
-          transform: `scale(${uiScale})`,
-          transformOrigin: 'top right',
-          maxHeight: `calc(100% / ${uiScale})`,
+          width: `${winMetrics.effWidth}px`,
+          maxHeight: `${winMetrics.effMaxH}px`,
+          transform: `scale(${winMetrics.scale})`,
+          transformOrigin: 'top left',
         }}
-        className={`relative w-[min(328px,calc(100vw-12px))] max-h-full ui-panel-surface border overflow-hidden flex flex-col neon-frame-anim ${
+        className={`relative ui-panel-surface border overflow-hidden flex flex-col neon-frame-anim transition-opacity duration-100 ${
           collapsed ? 'hidden' : 'pointer-events-auto'
         }`}
       >
@@ -746,11 +1012,24 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
 
         <div className="h-[2px] w-full neon-laser-bar shrink-0 relative z-10" />
 
-        {/* Panel Header Bar (transforms cleanly between Main Menu & Section Detail) */}
-        <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-white/20 bg-black/45 shrink-0 relative z-10">
-          <div className="flex items-center gap-1.5 min-w-0">
+        {/* Moveable Panel Header Bar (Drag Handle + Snap + Scale + Hide) */}
+        <div
+          onPointerDown={(e) => startWindowDrag(e, true)}
+          onPointerMove={moveWindowDrag}
+          onPointerUp={endWindowDrag}
+          onPointerCancel={endWindowDrag}
+          title={windowDraggable ? 'Drag to move UI Settings window' : undefined}
+          className={`flex items-center justify-between gap-1.5 border-b border-white/20 bg-black/45 shrink-0 relative z-10 select-none ${
+            windowCompact ? 'px-2 py-1' : 'px-2.5 py-1.5'
+          } ${windowDraggable ? 'cursor-grab active:cursor-grabbing touch-none' : ''}`}
+        >
+          <div className="flex items-center gap-1 min-w-0">
+            {windowDraggable && (
+              <GripHorizontal className="w-3.5 h-3.5 neon-cyan opacity-85 shrink-0" />
+            )}
             {dockView === 'detail' && (
               <button
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onDockViewChange('menu')}
                 className="flex items-center gap-0.5 px-2 rounded bg-[#0d1016] border border-white/55 hover:border-white text-[10px] font-semibold neon-cyan min-h-[24px] shrink-0"
                 title="Back to all main sections"
@@ -764,20 +1043,31 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
             </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="flex items-center gap-1 shrink-0"
+          >
+            <button
+              onClick={handleCycleSnapMode}
+              title={`Quick move corner (${(uiSettings.windowSnapMode ?? 'top_right').replace('_', ' ')})`}
+              aria-label="Quick move window corner"
+              className="flex items-center justify-center w-[22px] min-h-[22px] rounded bg-[#0d1016] border border-white/40 hover:border-white neon-cyan"
+            >
+              <Move className="w-3 h-3" />
+            </button>
             <div className="flex items-center rounded bg-[#0d1016] border border-white/35 min-h-[22px]">
               <button
-                onClick={() => setUiScale((s) => Math.max(0.5, Number((s - 0.1).toFixed(2))))}
+                onClick={() => handleAdjustScale(-0.05)}
                 aria-label="Decrease UI size"
                 className="px-1.5 text-[10px] font-bold neon-cyan hover:opacity-80"
               >
                 -
               </button>
               <span className="px-1 text-[9px] font-mono-tabular neon-ui">
-                {Math.round(uiScale * 100)}%
+                {Math.round(winMetrics.scale * 100)}%
               </span>
               <button
-                onClick={() => setUiScale((s) => Math.min(1.0, Number((s + 0.1).toFixed(2))))}
+                onClick={() => handleAdjustScale(0.05)}
                 aria-label="Increase UI size"
                 className="px-1.5 text-[10px] font-bold neon-cyan hover:opacity-80"
               >
@@ -796,14 +1086,20 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
 
         {/* VIEW 1: VERTICAL MAIN SECTIONS MENU (Title-Only Main Sections) */}
         {dockView === 'menu' && (
-          <div className="flex-1 min-h-0 p-2.5 overflow-y-auto overflow-x-hidden studio-scroll bg-transparent relative z-10 space-y-1.5">
+          <div
+            className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden studio-scroll bg-transparent relative z-10 ${
+              windowCompact ? 'p-1.5 space-y-1' : 'p-2.5 space-y-1.5'
+            }`}
+          >
             {MAIN_SECTIONS.map((sec) => {
               const isLastActive = activeTab === sec.id;
               return (
                 <button
                   key={sec.id}
                   onClick={() => handleOpenSection(sec.id)}
-                  className={`w-full min-h-[44px] px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2.5 text-left transition-colors active:scale-[0.99] ${
+                  className={`w-full rounded-lg border flex items-center justify-between gap-2 text-left transition-colors active:scale-[0.99] ${
+                    windowCompact ? 'min-h-[36px] px-2 py-1' : 'min-h-[44px] px-2.5 py-1.5'
+                  } ${
                     isLastActive
                       ? 'border-white/75 bg-[#0e1118]/95 shadow-[0_0_12px_rgba(255,255,255,0.12)]'
                       : sec.id === 'ui'
@@ -832,17 +1128,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                         }`}
                       >
                         {classicPhysicsEnabled ? 'ON' : 'OFF'}
-                      </span>
-                    )}
-                    {sec.id === 'jelly_physics' && (
-                      <span
-                        className={`text-[8.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                          jellySnakePhysics.enabled
-                            ? 'bg-cyan-950/90 border-cyan-300/85 neon-cyan'
-                            : 'bg-[#090b0f] border-white/25 neon-ui opacity-65'
-                        }`}
-                      >
-                        {jellySnakePhysics.enabled ? 'ON' : 'OFF'}
                       </span>
                     )}
                   </div>
@@ -1124,6 +1409,9 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                     onClearCameraVMD={onClearCameraVMD}
                     onVmdCameraAdaptChange={onVmdCameraAdaptChange}
                     onResetVmdCameraAdapt={onResetVmdCameraAdapt}
+                    floorGrounding={floorGrounding}
+                    onFloorGroundingChange={onFloorGroundingChange}
+                    onResetFloorGrounding={onResetFloorGrounding}
                     onApplyPosePreset={onApplyPosePreset}
                     onMirrorPose={onMirrorPose}
                     onCopyPose={onCopyPose}
@@ -1174,23 +1462,6 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                 </div>
               )}
 
-              {visitedTabs.jelly_physics && (
-                <div className={activeTab === 'jelly_physics' ? 'block dock-tab-panel' : 'hidden'}>
-                  <JellyPhysicsTab
-                    jellySnakePhysics={jellySnakePhysics}
-                    classicPhysicsEnabled={classicPhysicsEnabled}
-                    classicPhysicsLabel={classicPhysicsLabel}
-                    physicsFrozen={physicsFrozen}
-                    locked={jellyLocked}
-                    onChange={onJellySnakePhysicsChange}
-                    onToggleClassicPhysics={handleToggleClassicPhysics}
-                    onTogglePhysicsFrozen={onTogglePhysicsFrozen}
-                    onToggleLock={toggleJellyLock}
-                    onTriggerImpulse={onTriggerImpulse}
-                  />
-                </div>
-              )}
-
               {visitedTabs.shaders && (
                 <div className={activeTab === 'shaders' ? 'block dock-tab-panel' : 'hidden'}>
                   <ShadersTab
@@ -1211,6 +1482,12 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                     onToggleAxes={onToggleAxes}
                     onToggleShadows={onToggleShadows}
                     onToggleFog={onToggleFog}
+                    advancedRender={props.advancedRender}
+                    onAdvancedRenderChange={props.onAdvancedRenderChange}
+                    materialSlots={props.materialSlots}
+                    onMaterialSlotOverride={props.onMaterialSlotOverride}
+                    onResetMaterialOverrides={props.onResetMaterialOverrides}
+                    onAutoDetectMaterialRoles={props.onAutoDetectMaterialRoles}
                   />
                 </div>
               )}
@@ -1233,6 +1510,8 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                     shadowsEnabled={shadowsEnabled}
                     onToggleShadows={onToggleShadows}
                     onOpenExportTab={() => handleOpenSection('export')}
+                    advancedRender={props.advancedRender}
+                    onAdvancedRenderChange={props.onAdvancedRenderChange}
                   />
                 </div>
               )}
@@ -1280,6 +1559,8 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                   <ExperimentalTab
                     experimental={props.experimentalSettings}
                     onExperimentalChange={props.onExperimentalSettingsChange}
+                    advancedRender={props.advancedRender}
+                    onAdvancedRenderChange={props.onAdvancedRenderChange}
                     locked={physicsLocked}
                     onToggleLock={togglePhysicsLock}
                   />
@@ -1311,6 +1592,9 @@ export const StudioDock: React.FC<StudioDockProps> = React.memo((props) => {
                     recordingSeconds={recordingSeconds}
                     transparentSnapshot={transparentSnapshot}
                     exportStatus={exportStatus}
+                    zipExportConfig={zipExportConfig}
+                    onZipExportConfigChange={onZipExportConfigChange}
+                    onResetZipExportConfig={onResetZipExportConfig}
                     onExportQualityChange={onExportQualityChange}
                     onToggleRecording={onToggleRecording}
                     onToggleTransparentSnapshot={onToggleTransparentSnapshot}

@@ -41,6 +41,7 @@ import {
   CastFormation,
   CustomCameraKeyframe,
   ExtendedPosePreset,
+  FloorGroundingConfig,
   LoadedMMDModel,
   ModelPartInfo,
   MorphQuickPreset,
@@ -54,6 +55,7 @@ import {
 import { DEFAULT_BODY_PROPORTIONS } from '../../mmd/ShaderLibrary';
 import { CAMERA_PRESET_ORDER, DEFAULT_CAMERA_PRESETS, SimpleCameraRecipe } from '../../mmd/CameraPresets';
 import { DEFAULT_VMD_CAMERA_ADAPT_CONFIG } from '../../mmd/VMDParser';
+import { DEFAULT_FLOOR_GROUNDING_CONFIG } from '../../mmd/StageThemes';
 import { isShirtPartName, isSkirtPartName, translateMMDName } from '../../mmd/AutoTranslator';
 import { SliderRow } from './SliderRow';
 
@@ -100,6 +102,7 @@ export interface ResourceEditorTabProps {
   hasVMDCamera: boolean;
   activeCameraVMD: ParsedVMD | null;
   vmdCameraAdapt: VmdCameraAdaptConfig;
+  floorGrounding: FloorGroundingConfig;
   deviceOrientation: 'portrait' | 'landscape';
   viewportAspect: number;
   autoOrbit360: boolean;
@@ -161,6 +164,8 @@ export interface ResourceEditorTabProps {
   onClearCameraVMD: () => void;
   onVmdCameraAdaptChange: (cfg: VmdCameraAdaptConfig) => void;
   onResetVmdCameraAdapt: () => void;
+  onFloorGroundingChange: (cfg: FloorGroundingConfig) => void;
+  onResetFloorGrounding: () => void;
   onApplyPosePreset: (preset: ExtendedPosePreset) => void;
   onMirrorPose: () => void;
   onCopyPose: () => void;
@@ -272,6 +277,7 @@ export const ResourceEditorTab: React.FC<ResourceEditorTabProps> = React.memo((p
     hasVMDCamera,
     activeCameraVMD,
     vmdCameraAdapt,
+    floorGrounding,
     deviceOrientation,
     viewportAspect,
     autoOrbit360,
@@ -333,6 +339,8 @@ export const ResourceEditorTab: React.FC<ResourceEditorTabProps> = React.memo((p
     onClearCameraVMD,
     onVmdCameraAdaptChange,
     onResetVmdCameraAdapt,
+    onFloorGroundingChange,
+    onResetFloorGrounding,
     onApplyPosePreset,
     onMirrorPose,
     onCopyPose,
@@ -1148,11 +1156,11 @@ export const ResourceEditorTab: React.FC<ResourceEditorTabProps> = React.memo((p
                 </button>
                 <button
                   onClick={onResetVmdCameraAdapt}
-                  title="Reset all 15 PC MMD camera & orientation properties"
+                  title="Reset all 25 PC MMD camera, portrait & stage containment properties"
                   className="min-h-[22px] px-1.5 rounded bg-[#090b0f] border border-white/35 hover:border-white neon-cyan text-[9px] font-semibold flex items-center gap-0.5"
                 >
                   <RotateCcw className="w-2.5 h-2.5" />
-                  <span>Reset</span>
+                  <span>Reset (25)</span>
                 </button>
               </div>
             </div>
@@ -1318,6 +1326,141 @@ export const ResourceEditorTab: React.FC<ResourceEditorTabProps> = React.memo((p
                 unit="m"
                 locked={poseLocked}
                 onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, floorClearance: v })}
+              />
+              <SliderRow
+                label="Portrait Pullback / FOV Split"
+                description="Balances vertical phone framing via clean distance pullback instead of wide fisheye FOV (0 = pure FOV, 1 = pullback)."
+                value={vmdCameraAdapt.portraitFovRatioBalance ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG.portraitFovRatioBalance}
+                defaultValue={DEFAULT_VMD_CAMERA_ADAPT_CONFIG.portraitFovRatioBalance}
+                min={0}
+                max={1}
+                step={0.05}
+                locked={poseLocked}
+                onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, portraitFovRatioBalance: v })}
+              />
+
+              {/* Custom Stage Bounds & Wall/Ceiling Containment Switches (Props #17, #22, #24, #25) */}
+              <div className="grid grid-cols-2 gap-1 pt-1">
+                <button
+                  onClick={() =>
+                    onVmdCameraAdaptChange({
+                      ...vmdCameraAdapt,
+                      stageBoundsAdaptEnabled: !(vmdCameraAdapt.stageBoundsAdaptEnabled ?? true),
+                    })
+                  }
+                  className={`min-h-[22px] px-1.5 rounded text-[9px] font-semibold border ${
+                    vmdCameraAdapt.stageBoundsAdaptEnabled !== false
+                      ? 'border-white bg-zinc-800/85 neon-cyan'
+                      : 'border-white/20 bg-[#090b0f] neon-ui opacity-65'
+                  }`}
+                >
+                  Stage Zoom Adapt: {vmdCameraAdapt.stageBoundsAdaptEnabled !== false ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    onVmdCameraAdaptChange({
+                      ...vmdCameraAdapt,
+                      clampCameraInsideWalls: !(vmdCameraAdapt.clampCameraInsideWalls ?? true),
+                    })
+                  }
+                  className={`min-h-[22px] px-1.5 rounded text-[9px] font-semibold border ${
+                    vmdCameraAdapt.clampCameraInsideWalls !== false
+                      ? 'border-white bg-zinc-800/85 neon-cyan'
+                      : 'border-white/20 bg-[#090b0f] neon-ui opacity-65'
+                  }`}
+                >
+                  Wall Clamp: {vmdCameraAdapt.clampCameraInsideWalls !== false ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    onVmdCameraAdaptChange({
+                      ...vmdCameraAdapt,
+                      clampCeilingHeight: !(vmdCameraAdapt.clampCeilingHeight ?? true),
+                    })
+                  }
+                  className={`min-h-[22px] px-1.5 rounded text-[9px] font-semibold border ${
+                    vmdCameraAdapt.clampCeilingHeight !== false
+                      ? 'border-white bg-zinc-800/85 neon-cyan'
+                      : 'border-white/20 bg-[#090b0f] neon-ui opacity-65'
+                  }`}
+                >
+                  Ceiling Clamp: {vmdCameraAdapt.clampCeilingHeight !== false ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    onVmdCameraAdaptChange({
+                      ...vmdCameraAdapt,
+                      freeCamStageClamp: !(vmdCameraAdapt.freeCamStageClamp ?? true),
+                    })
+                  }
+                  className={`min-h-[22px] px-1.5 rounded text-[9px] font-semibold border ${
+                    vmdCameraAdapt.freeCamStageClamp !== false
+                      ? 'border-white bg-zinc-800/85 neon-cyan'
+                      : 'border-white/20 bg-[#090b0f] neon-ui opacity-65'
+                  }`}
+                >
+                  Free360 Clamp: {vmdCameraAdapt.freeCamStageClamp !== false ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <SliderRow
+                label="Small Stage Zoom Compress"
+                description="Compresses wide VMD zoom-out peaks automatically when inside compact custom rooms or bedrooms."
+                value={vmdCameraAdapt.smallStageZoomCompress ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG.smallStageZoomCompress}
+                defaultValue={DEFAULT_VMD_CAMERA_ADAPT_CONFIG.smallStageZoomCompress}
+                min={0}
+                max={1}
+                step={0.05}
+                locked={poseLocked}
+                onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, smallStageZoomCompress: v })}
+              />
+              <SliderRow
+                label="Stage Zoom Ref Radius"
+                description="Reference open-stage radius (meters); stages smaller than this compress camera zoom proportionally."
+                value={vmdCameraAdapt.stageZoomRefRadius ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG.stageZoomRefRadius}
+                defaultValue={DEFAULT_VMD_CAMERA_ADAPT_CONFIG.stageZoomRefRadius}
+                min={3}
+                max={20}
+                step={0.5}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, stageZoomRefRadius: v })}
+              />
+              <SliderRow
+                label="Min Stage Camera Dist"
+                description="Closest allowed VMD zoom distance inside custom imported stages."
+                value={vmdCameraAdapt.minStageCamDist ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG.minStageCamDist}
+                defaultValue={DEFAULT_VMD_CAMERA_ADAPT_CONFIG.minStageCamDist}
+                min={0.25}
+                max={2.5}
+                step={0.05}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, minStageCamDist: v })}
+              />
+              <SliderRow
+                label="Max Stage Camera Dist"
+                description="Farthest camera distance cap inside custom imported stages."
+                value={vmdCameraAdapt.maxStageCamDist ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG.maxStageCamDist}
+                defaultValue={DEFAULT_VMD_CAMERA_ADAPT_CONFIG.maxStageCamDist}
+                min={2}
+                max={40}
+                step={0.5}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, maxStageCamDist: v })}
+              />
+              <SliderRow
+                label="Stage Wall Cushion"
+                description="Inner padding kept between camera lens and custom stage walls or ceiling."
+                value={vmdCameraAdapt.stageWallPadding ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG.stageWallPadding}
+                defaultValue={DEFAULT_VMD_CAMERA_ADAPT_CONFIG.stageWallPadding}
+                min={0.05}
+                max={1.5}
+                step={0.05}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onVmdCameraAdaptChange({ ...vmdCameraAdapt, stageWallPadding: v })}
               />
             </div>
           </div>
@@ -1988,6 +2131,193 @@ export const ResourceEditorTab: React.FC<ResourceEditorTabProps> = React.memo((p
                 Bones &amp; Lag Info
               </button>
             )}
+          </div>
+
+          {/* Floor Anti-Clip Grounding Panel (12 Adjustable Properties) */}
+          <div className="bg-[#090b0f]/80 p-2 rounded-lg border border-white/25 space-y-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="metallic-title-plate text-[10px] font-bold">
+                <Shield className="w-3 h-3 shrink-0" />
+                <span>Floor Anti-Clip Grounding (12)</span>
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  onClick={onTogglePoseLock}
+                  title={poseLocked ? 'Unlock grounding sliders' : 'Lock sliders during phone scroll'}
+                  className={`min-h-[20px] px-1.5 rounded text-[9px] font-semibold border flex items-center gap-0.5 ${
+                    poseLocked
+                      ? 'border-white/30 bg-[#0d1016] neon-ui'
+                      : 'border-white/70 bg-zinc-800/80 neon-cyan'
+                  }`}
+                >
+                  {poseLocked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                  <span>{poseLocked ? 'Safe' : 'Edit'}</span>
+                </button>
+                <button
+                  onClick={onResetFloorGrounding}
+                  title="Reset all 12 Floor Anti-Clip Grounding settings"
+                  className="min-h-[20px] px-1.5 rounded bg-[#0d1016] border border-white/35 hover:border-white neon-cyan text-[9px] font-semibold flex items-center gap-0.5"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" /> Reset
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                onClick={() =>
+                  onFloorGroundingChange({ ...floorGrounding, enabled: !floorGrounding.enabled })
+                }
+                className={`min-h-[22px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                  floorGrounding.enabled
+                    ? 'border-white bg-zinc-800/85 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+                }`}
+              >
+                Anti-Clip: {floorGrounding.enabled ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  onFloorGroundingChange({ ...floorGrounding, autoFloorY: !floorGrounding.autoFloorY })
+                }
+                className={`min-h-[22px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                  floorGrounding.autoFloorY
+                    ? 'border-white bg-zinc-800/85 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+                }`}
+              >
+                Auto Stage Floor: {floorGrounding.autoFloorY ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  onFloorGroundingChange({
+                    ...floorGrounding,
+                    preventHandsClip: !floorGrounding.preventHandsClip,
+                  })
+                }
+                className={`min-h-[22px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                  floorGrounding.preventHandsClip
+                    ? 'border-white bg-zinc-800/85 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+                }`}
+              >
+                Protect Hands: {floorGrounding.preventHandsClip ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() =>
+                  onFloorGroundingChange({
+                    ...floorGrounding,
+                    preventHeadClip: !floorGrounding.preventHeadClip,
+                  })
+                }
+                className={`min-h-[22px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                  floorGrounding.preventHeadClip
+                    ? 'border-white bg-zinc-800/85 neon-cyan'
+                    : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+                }`}
+              >
+                Protect Head: {floorGrounding.preventHeadClip ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div className={`flex flex-col gap-1.5 ${poseLocked ? 'pointer-events-none opacity-75' : ''}`}>
+              <SliderRow
+                label="Manual Floor Height"
+                description="Target floor plane Y when Auto Stage Floor is OFF (useful for elevated stages/beds)."
+                value={floorGrounding.manualFloorY}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.manualFloorY}
+                min={-1.0}
+                max={1.5}
+                step={0.01}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, manualFloorY: v })}
+              />
+              <SliderRow
+                label="Foot & Toe Clearance"
+                description="Minimum cushion kept under ankles & toes above the floor."
+                value={floorGrounding.footMargin}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.footMargin}
+                min={-0.05}
+                max={0.15}
+                step={0.002}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, footMargin: v })}
+              />
+              <SliderRow
+                label="Pelvis / Sit Cushion"
+                description="Keeps hips & skirt on top of the floor during sitting or crouching dance moves."
+                value={floorGrounding.pelvisSitMargin}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.pelvisSitMargin}
+                min={0}
+                max={0.25}
+                step={0.005}
+                unit="m"
+                rose
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, pelvisSitMargin: v })}
+              />
+              <SliderRow
+                label="Knee / Shin Cushion"
+                description="Prevents kneeling dance poses from pushing knees through the floor."
+                value={floorGrounding.kneeMargin}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.kneeMargin}
+                min={0}
+                max={0.18}
+                step={0.005}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, kneeMargin: v })}
+              />
+              <SliderRow
+                label="Hand / Wrist Cushion"
+                description="Keeps palms & wrists above the floor when leaning or sitting."
+                value={floorGrounding.handMargin}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.handMargin}
+                min={0}
+                max={0.15}
+                step={0.005}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, handMargin: v })}
+              />
+              <SliderRow
+                label="Contact Sink Deadzone"
+                description="Small grace margin before upward correction activates."
+                value={floorGrounding.sinkTolerance}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.sinkTolerance}
+                min={0}
+                max={0.06}
+                step={0.002}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, sinkTolerance: v })}
+              />
+              <SliderRow
+                label="Stand-Up Release Smooth"
+                description="Controls how smoothly the dancer settles back down after rising from a sit."
+                value={floorGrounding.riseSmoothness}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.riseSmoothness}
+                min={4}
+                max={40}
+                step={1}
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, riseSmoothness: v })}
+              />
+              <SliderRow
+                label="Max Auto Lift Cap"
+                description="Maximum upward ground correction allowed per character (meters)."
+                value={floorGrounding.maxAutoLift}
+                defaultValue={DEFAULT_FLOOR_GROUNDING_CONFIG.maxAutoLift}
+                min={0.15}
+                max={1.5}
+                step={0.05}
+                unit="m"
+                locked={poseLocked}
+                onChange={(v) => onFloorGroundingChange({ ...floorGrounding, maxAutoLift: v })}
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-2">

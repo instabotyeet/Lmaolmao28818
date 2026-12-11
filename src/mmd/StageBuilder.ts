@@ -12,11 +12,16 @@ import {
   PMXUVMorphOffset,
   StageAdvancedConfig,
   StageAutoLuminousConfig,
+  StageFloorReflectionConfig,
   StageFloorShape,
   StageFloorType,
   StageParticleType,
 } from '../types';
-import { ALL_STAGE_THEMES, DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG } from './StageThemes';
+import {
+  ALL_STAGE_THEMES,
+  DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG,
+  DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG,
+} from './StageThemes';
 import { parsePMXOrPMD } from './PMXParser';
 import { parseDirectXStage } from './DirectXLoader';
 import { evalMmdBezier } from './VMDParser';
@@ -39,6 +44,125 @@ const _stgPosB = new THREE.Vector3();
 const _stgQuatA = new THREE.Quaternion();
 const _stgQuatB = new THREE.Quaternion();
 const _stgMorphQuat = new THREE.Quaternion();
+const _proxyBoxTmp = new THREE.Box3();
+const _proxyPosTmp = new THREE.Vector3();
+
+const STAGE_PROXY_MIRROR_FILE_RE =
+  /^(?:working[_ -]?floor.*|mirror(?:[_ -]?(?:al|x|dx|s|m|0?\d+|plane|quad|panel))?|reflect[_ -]?floor.*|floor[_ -]?mirror.*|床鏡.*|鏡面.*|反射床.*|作業床.*)$/i;
+const STAGE_PROXY_MME_FILE_RE =
+  /^(?:autoluminous.*|al\d+|al_.*|diffusion.*|excellentshadow.*|svssao.*|hgsao.*|xdof.*|powerdof.*|ikbokeh.*|iksunshaft.*|iklensghost.*|ikpolish.*|o_ssao.*|o_selfoverlay.*|o_diffusion.*|o_likehdr.*|o_bleachbypass.*|o_tonemap.*|cheaplens.*|postmovie.*|postrimlighting.*|posthatching.*|motionblur.*|kirakira.*|worldsnow.*|snowcovor.*|lightbloom.*|objectluminous.*|screentex.*|ray[-_ ]?controller.*|ray[-_ ]?mmd.*|shadowdummy.*|cameraframe.*|(?:.*[_-])?dummy(?:[_-]?(?:\d+|box|plane|mesh|floor|pos|bone))?|(?:.*[_-])?controller(?:[_-]?\d+)?|ダミー.*|カメラ枠.*|影ダミー.*|コントローラ.*)$/i;
+const STAGE_MIRROR_MAT_NAME_RE =
+  /working[_ -]?floor|reflect[_ -]?floor|floor[_ -]?mirror|\bmirror\b|鏡面|床鏡|作業床|反射床/i;
+const STAGE_DUMMY_MAT_NAME_RE =
+  /(?:^|[_-])dummy(?:[_-]?(?:\d+|box|plane|mesh|floor|pos|bone))?$|shadowdummy|cameraframe|effectbox|guideline|collision|collider|ダミー|当たり判定|カメラ枠|影ダミー|非表示/i;
+const STAGE_KEEP_FLOOR_MAT_RE =
+  /floor|stage|ground|tile|rug|carpet|platform|床|ステージ|地面|舞台/i;
+
+function stripStem(name: string): string {
+  const base = (name.replace(/\\+/g, '/').split('/').pop() || '').normalize('NFKC');
+  return base.replace(/\.[^.]+$/, '').trim();
+}
+
+const WORKING_FLOOR_REFLECTOR_SHADER = {
+  name: 'WorkingFloorReflectorShader',
+  uniforms: {
+    color: { value: new THREE.Color(0xffffff) },
+    tDiffuse: { value: null as THREE.Texture | null },
+    textureMatrix: { value: new THREE.Matrix4() },
+    uOpacity: { value: 0.36 },
+    uFresnelPower: { value: 1.35 },
+    uHeightFade: { value: 1.65 },
+    uBlurRadius: { value: 0.65 },
+    uBrightness: { value: 1.05 },
+    uSaturation: { value: 1.05 },
+    uRadius: { value: 12.0 },
+    uEdgeFeather: { value: 0.24 },
+    uTexelSize: { value: new THREE.Vector2(1 / 256, 1 / 256) },
+    uFocusXZ: { value: new THREE.Vector2(0, 0) },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vWorldPos;
+    varying vec2 vLocalPos;
+
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      vLocalPos = position.xy;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      #include <logdepthbuf_vertex>
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    precision mediump float;
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    uniform float uOpacity;
+    uniform float uFresnelPower;
+    uniform float uHeightFade;
+    uniform float uBlurRadius;
+    uniform float uBrightness;
+    uniform float uSaturation;
+    uniform float uRadius;
+    uniform float uEdgeFeather;
+    uniform vec2 uTexelSize;
+    uniform vec2 uFocusXZ;
+
+    varying vec4 vUv;
+    varying vec3 vWorldPos;
+    varying vec2 vLocalPos;
+
+    #include <logdepthbuf_pars_fragment>
+
+    void main() {
+      #include <logdepthbuf_fragment>
+      if (vUv.w <= 0.0001) discard;
+
+      float radial = length(vLocalPos);
+      float featherStart = max(0.0, 1.0 - clamp(uEdgeFeather, 0.02, 0.95));
+      float edgeMask = 1.0 - smoothstep(featherStart, 1.0, radial);
+      if (edgeMask <= 0.002) discard;
+
+      vec2 projUv = vUv.xy / max(0.0001, vUv.w);
+      vec4 refl;
+      if (uBlurRadius > 0.02) {
+        vec2 off = uTexelSize * (uBlurRadius * 1.65);
+        vec4 s0 = texture2D(tDiffuse, clamp(projUv + vec2(-off.x, -off.y), 0.001, 0.999));
+        vec4 s1 = texture2D(tDiffuse, clamp(projUv + vec2( off.x, -off.y), 0.001, 0.999));
+        vec4 s2 = texture2D(tDiffuse, clamp(projUv + vec2(-off.x,  off.y), 0.001, 0.999));
+        vec4 s3 = texture2D(tDiffuse, clamp(projUv + vec2( off.x,  off.y), 0.001, 0.999));
+        refl = (s0 + s1 + s2 + s3) * 0.25;
+      } else {
+        refl = texture2D(tDiffuse, clamp(projUv, 0.001, 0.999));
+      }
+
+      vec3 viewDir = normalize(cameraPosition - vWorldPos);
+      float ndotv = clamp(abs(viewDir.y), 0.0, 1.0);
+      float fresnel = uFresnelPower > 0.01
+        ? mix(0.38, 1.0, pow(1.0 - ndotv, uFresnelPower))
+        : 1.0;
+
+      float distFocus = length(vWorldPos.xz - uFocusXZ);
+      float heightAtten = mix(0.28, 1.0, exp(-distFocus / max(0.4, uHeightFade * 2.4)));
+
+      float luma = dot(refl.rgb, vec3(0.2126, 0.7152, 0.0722));
+      vec3 satCol = max(vec3(0.0), mix(vec3(luma), refl.rgb, uSaturation));
+      vec3 outRgb = satCol * color * uBrightness;
+
+      float outAlpha = clamp(uOpacity * edgeMask * fresnel * heightAtten * clamp(refl.a, 0.0, 1.0), 0.0, 0.96);
+      if (outAlpha <= 0.003) discard;
+
+      gl_FragColor = vec4(outRgb, outAlpha);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `,
+};
 
 function createFloorTypeTexture(type: StageFloorType): THREE.CanvasTexture {
   const size = 256;
@@ -274,6 +398,13 @@ function buildFloorGeometry(shape: StageFloorShape, radius: number): THREE.Buffe
   return geo;
 }
 
+export interface StageWorldBounds {
+  min: THREE.Vector3;
+  max: THREE.Vector3;
+  center: THREE.Vector3;
+  horizRadius: number;
+}
+
 export class StageBuilder {
   stageGroup = new THREE.Group();
   floorGroup = new THREE.Group();
@@ -281,9 +412,16 @@ export class StageBuilder {
   ceilingGroup = new THREE.Group();
   variantDecorGroup = new THREE.Group();
   importedStageGroup = new THREE.Group();
+  stageReflectorGroup = new THREE.Group();
 
   floorMesh: THREE.Mesh;
-  private reflectorFloor: Reflector | null = null;
+  private stageReflector: Reflector | null = null;
+  private stageReflectorUniforms: typeof WORKING_FLOOR_REFLECTOR_SHADER.uniforms | null = null;
+  private lastReflTexRes = 0;
+  private reflHalfRate = true;
+  private reflFrameCounter = 0;
+  private reflBeforeRenderHook: (() => void) | null = null;
+  private reflAfterRenderHook: (() => void) | null = null;
   private grooveFogMesh: THREE.Mesh;
   private grooveFogUniforms: {
     uTime: { value: number };
@@ -333,9 +471,18 @@ export class StageBuilder {
   readonly stageUniforms: StageShaderUniforms = createStageShaderUniforms();
   private importedStageObj: THREE.Object3D | null = null;
   private importedStageModel: LoadedMMDModel | null = null;
+  private importedStageExtraModels: LoadedMMDModel[] = [];
   private importedStageVMD: ParsedVMD | null = null;
   private importedStageBaseScale = 1.0;
+  private lastAppliedStageScale = 1.0;
   private importedStageBasePos = new THREE.Vector3();
+  private importedStageLocalBox = new THREE.Box3();
+  private importedStageWorldBounds: StageWorldBounds = {
+    min: new THREE.Vector3(),
+    max: new THREE.Vector3(),
+    center: new THREE.Vector3(),
+    horizRadius: 5,
+  };
   private importedStageKind: ImportedStageAsset['kind'] | null = null;
   private importedStageMorphOverrides = new Map<string, number>();
   private importedStageMorphWeights = new Float32Array(256);
@@ -345,6 +492,12 @@ export class StageBuilder {
   private importedStageBaseUV: Float32Array | null = null;
   private importedStageUVDirty = false;
   private importedHasALMaterials = false;
+  private importedDetectedMirrorProxy = false;
+  private importedMirrorLocalY: number | null = null;
+  private hideMirrorProxyQuads = true;
+  private lastHideMirrorProxyQuads: boolean | null = null;
+  private lastStageDoubleSided: boolean | null = null;
+  private importedPartCount = 0;
 
   constructor(isSoftwareGl: boolean, isMobileDevice = false) {
     this.isSoftwareGl = isSoftwareGl;
@@ -457,8 +610,9 @@ export class StageBuilder {
     this.stageGroup.add(this.ceilingGroup);
     this.stageGroup.add(this.variantDecorGroup);
     this.stageGroup.add(this.particlePoints);
-    // NOTE: importedStageGroup is mounted directly in scene by MMDStageEngine so Kawaii360 mode cannot hide it.
+    // NOTE: importedStageGroup and stageReflectorGroup are mounted directly in scene by MMDStageEngine so Kawaii360 mode cannot hide them.
     this.importedStageGroup.name = 'ImportedStageRoot';
+    this.stageReflectorGroup.name = 'StageReflectorRoot';
 
     this.rebuildStageMeshes('square', 9.0, 4.5, 4.8, 'grid', 0, 'classic_room');
   }
@@ -768,8 +922,9 @@ export class StageBuilder {
 
     const floorMat = this.floorMesh.material as THREE.MeshLambertMaterial;
     floorMat.map = this.getFloorTexture(floorType);
-    floorMat.transparent = hasRefl;
-    floorMat.depthWrite = !hasRefl;
+    floorMat.transparent = false;
+    floorMat.depthWrite = true;
+    floorMat.opacity = 1.0;
     floorMat.needsUpdate = true;
 
     const floorEdgeGeo = new THREE.EdgesGeometry(newFloorGeo, 15);
@@ -787,32 +942,8 @@ export class StageBuilder {
     this.floorGroup.add(floorHalo);
     this.haloLines.push(floorHalo);
 
-    // 2. Planar Reflector (skip safely on software WebGL or when disabled; use 256px on mobile GPUs)
-    if (this.reflectorFloor) {
-      this.floorGroup.remove(this.reflectorFloor);
-      this.reflectorFloor.geometry.dispose();
-      this.reflectorFloor.dispose();
-      this.reflectorFloor = null;
-    }
-
-    if (hasRefl) {
-      const reflGeo = buildFloorGeometry(shape, radius);
-      const texRes = this.isMobileDevice ? 256 : 512;
-      this.reflectorFloor = new Reflector(reflGeo, {
-        clipBias: 0.003,
-        textureWidth: texRes,
-        textureHeight: texRes,
-        color: 0x5c6b82,
-      });
-      this.reflectorFloor.rotation.x = -Math.PI / 2;
-      this.reflectorFloor.position.y = -0.003;
-      this.floorGroup.add(this.reflectorFloor);
-      this.floorMesh.position.y = 0.002;
-      floorMat.opacity = THREE.MathUtils.clamp(1.0 - effectiveReflection * 0.72, 0.22, 0.96);
-    } else {
-      this.floorMesh.position.y = 0;
-      floorMat.opacity = 1.0;
-    }
+    // Planar reflection in modular mode is handled by unified WorkingFloor stageReflectorGroup
+    this.floorMesh.position.y = 0;
 
     // 3. Groove Fog Plane sizing
     const fogGeo = this.grooveFogMesh.geometry;
@@ -1166,103 +1297,281 @@ export class StageBuilder {
     return out;
   }
 
+  getImportedStageWorldBounds(): StageWorldBounds | null {
+    if (!this.importedStageObj || this.importedStageLocalBox.isEmpty()) return null;
+    const totalScale = this.importedStageBaseScale * this.lastAppliedStageScale;
+    const pos = this.importedStageObj.position;
+    const lMin = this.importedStageLocalBox.min;
+    const lMax = this.importedStageLocalBox.max;
+    const wb = this.importedStageWorldBounds;
+    wb.min.set(
+      lMin.x * totalScale + pos.x,
+      lMin.y * totalScale + pos.y,
+      lMin.z * totalScale + pos.z
+    );
+    wb.max.set(
+      lMax.x * totalScale + pos.x,
+      lMax.y * totalScale + pos.y,
+      lMax.z * totalScale + pos.z
+    );
+    wb.center.addVectors(wb.min, wb.max).multiplyScalar(0.5);
+    wb.horizRadius = Math.max(0.75, 0.5 * Math.max(wb.max.x - wb.min.x, wb.max.z - wb.min.z));
+    return wb;
+  }
+
   getImportedStageMaterialStats(): {
     total: number;
     autoLuminousCount: number;
     morphCount: number;
     source: string;
   } {
-    const metas = this.importedStageModel?.materialMetas ?? [];
+    let total = 0;
     let al = 0;
-    for (let i = 0; i < metas.length; i++) {
-      if (metas[i].isAutoLuminous || metas[i].hasNeonHint || Math.max(...metas[i].emissive) > 0.04) al++;
+    const allModels: LoadedMMDModel[] = [];
+    if (this.importedStageModel) allModels.push(this.importedStageModel);
+    for (let i = 0; i < this.importedStageExtraModels.length; i++) {
+      allModels.push(this.importedStageExtraModels[i]);
+    }
+    if (allModels.length > 0) {
+      for (const sm of allModels) {
+        const metas = sm.materialMetas ?? [];
+        total += metas.length;
+        for (let i = 0; i < metas.length; i++) {
+          if (metas[i].isAutoLuminous || metas[i].hasNeonHint) al++;
+        }
+      }
+    } else {
+      total = this.importedStageMaterialList.length;
     }
     return {
-      total: metas.length,
+      total,
       autoLuminousCount: al,
       morphCount: this.getImportedStageMorphInfo().length,
-      source: this.importedStageKind ? this.importedStageKind.toUpperCase() : 'NONE',
+      source: this.importedStageKind
+        ? this.importedPartCount > 1
+          ? `${this.importedStageKind.toUpperCase()} x${this.importedPartCount}`
+          : this.importedStageKind.toUpperCase()
+        : 'NONE',
     };
   }
 
-  async loadImportedStage(asset: ImportedStageAsset): Promise<string> {
+  async loadImportedStage(
+    asset: ImportedStageAsset,
+    _pmxStageParser?: (asset: ImportedStageAsset) => THREE.Object3D
+  ): Promise<string> {
     this.clearImportedStage();
 
-    let loadedObj: THREE.Object3D | null = null;
-    let stageModel: LoadedMMDModel | null = null;
+    const rawParts: { name: string; kind: 'glb' | 'obj' | 'pmx' | 'x'; buffer: ArrayBuffer }[] = [
+      { name: asset.name, kind: asset.kind, buffer: asset.buffer },
+      ...(asset.extraParts ?? []),
+    ];
 
-    if (asset.kind === 'glb') {
-      const loader = new GLTFLoader();
-      const gltf = await loader.parseAsync(asset.buffer, '');
-      loadedObj = gltf.scene;
-      const metas = upgradeObjectForStageAutoLuminous(loadedObj, this.stageUniforms);
-      this.importedHasALMaterials = metas.some((m) => m.isAutoLuminous || m.hasNeonHint);
-    } else if (asset.kind === 'obj') {
-      const text = new TextDecoder('utf-8').decode(asset.buffer);
-      const loader = new OBJLoader();
-      loadedObj = loader.parse(text);
-      const metas = upgradeObjectForStageAutoLuminous(loadedObj, this.stageUniforms);
-      this.importedHasALMaterials = metas.some((m) => m.isAutoLuminous || m.hasNeonHint);
-    } else if (asset.kind === 'x') {
-      stageModel = parseDirectXStage(asset.buffer, asset.name, asset.textures, this.stageUniforms);
-      loadedObj = stageModel.root;
-    } else {
-      const u = createGlobalShaderUniforms();
-      stageModel = parsePMXOrPMD(asset.buffer, asset.name, asset.textures, u, {
-        isStage: true,
-        stageUniforms: this.stageUniforms,
-      });
-      // Preserve authored MMD stage floor origin instead of model foot alignment
-      stageModel.root.position.y = 0;
-      loadedObj = stageModel.root;
+    let detectedMirrorProxy = Boolean(asset.hasWorkingFloorProxy);
+    const filteredParts =
+      rawParts.length > 1
+        ? rawParts.filter((p) => {
+            const stem = stripStem(p.name);
+            if (STAGE_PROXY_MIRROR_FILE_RE.test(stem)) {
+              detectedMirrorProxy = true;
+              return false;
+            }
+            if (STAGE_PROXY_MME_FILE_RE.test(stem)) {
+              return false;
+            }
+            return true;
+          })
+        : rawParts;
+    const partsToLoad = filteredParts.length > 0 ? filteredParts : rawParts;
+
+    const rootContainer = new THREE.Group();
+    rootContainer.name = asset.name.replace(/\.(pmx|pmd|x|glb|gltf|obj)$/i, '') || 'CustomStage';
+
+    let primaryRigModel: LoadedMMDModel | null = null;
+    const extraRigModels: LoadedMMDModel[] = [];
+    let anyAL = false;
+    let totalAlCount = 0;
+    let loadedPartCount = 0;
+    const gltfLoader = new GLTFLoader();
+    const objLoader = new OBJLoader();
+
+    for (let pIdx = 0; pIdx < partsToLoad.length; pIdx++) {
+      const part = partsToLoad[pIdx];
+      let partObj: THREE.Object3D | null = null;
+      let partModel: LoadedMMDModel | null = null;
+
+      if (part.kind === 'glb') {
+        const gltf = await gltfLoader.parseAsync(part.buffer, '');
+        partObj = gltf.scene;
+        const metas = upgradeObjectForStageAutoLuminous(partObj, this.stageUniforms);
+        const alHits = metas.filter((m) => m.isAutoLuminous || m.hasNeonHint).length;
+        totalAlCount += alHits;
+        if (alHits > 0) anyAL = true;
+      } else if (part.kind === 'obj') {
+        const text = new TextDecoder('utf-8').decode(part.buffer);
+        partObj = objLoader.parse(text);
+        const metas = upgradeObjectForStageAutoLuminous(partObj, this.stageUniforms);
+        const alHits = metas.filter((m) => m.isAutoLuminous || m.hasNeonHint).length;
+        totalAlCount += alHits;
+        if (alHits > 0) anyAL = true;
+      } else if (part.kind === 'x') {
+        partModel = parseDirectXStage(part.buffer, part.name, asset.textures, this.stageUniforms);
+        partObj = partModel.root;
+        const metas = partModel.materialMetas ?? [];
+        const alHits = metas.filter((m) => m.isAutoLuminous || m.hasNeonHint).length;
+        totalAlCount += alHits;
+        if (alHits > 0) anyAL = true;
+      } else {
+        const u = createGlobalShaderUniforms();
+        partModel = parsePMXOrPMD(part.buffer, part.name, asset.textures, u, {
+          isStage: true,
+          stageUniforms: this.stageUniforms,
+        });
+        partModel.root.position.y = 0;
+        partObj = partModel.root;
+        const metas = partModel.materialMetas ?? [];
+        const alHits = metas.filter((m) => m.isAutoLuminous || m.hasNeonHint).length;
+        totalAlCount += alHits;
+        if (alHits > 0) anyAL = true;
+      }
+
+      if (partObj) {
+        rootContainer.add(partObj);
+        loadedPartCount++;
+        if (partModel) {
+          if (!primaryRigModel) {
+            primaryRigModel = partModel;
+          } else {
+            extraRigModels.push(partModel);
+          }
+        }
+      }
     }
 
-    if (!loadedObj) {
+    if (loadedPartCount === 0) {
       throw new Error('Stage file contained no renderable geometry.');
     }
 
     this.importedStageKind = asset.kind;
-    this.importedStageModel = stageModel;
-    this.importedStageObj = loadedObj;
+    this.importedStageModel = primaryRigModel;
+    this.importedStageExtraModels = extraRigModels;
+    this.importedStageObj = rootContainer;
+    this.importedHasALMaterials = anyAL;
+    this.importedPartCount = loadedPartCount;
+    this.importedDetectedMirrorProxy = detectedMirrorProxy;
+    this.importedMirrorLocalY = null;
+    this.lastStageDoubleSided = null;
+    this.lastHideMirrorProxyQuads = null;
 
-    // Collect materials & bone rest poses for zero-GC Morph & Stage VMD animation
+    // Collect materials across all loaded stage parts & suppress WorkingFloor / Mirror / Dummy white proxy quads
     const matList: THREE.Material[] = [];
-    loadedObj.traverse((child) => {
+    rootContainer.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
-      if (mesh.material) {
-        const arr = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (let i = 0; i < arr.length; i++) {
-          if (!matList.includes(arr[i])) matList.push(arr[i]);
+      if (!mesh.material) return;
+
+      const arr = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const posAttr = mesh.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
+      const indexAttr = mesh.geometry?.getIndex() ?? null;
+      const groups = mesh.geometry?.groups ?? [];
+
+      for (let i = 0; i < arr.length; i++) {
+        const mat = arr[i];
+        if (!matList.includes(mat)) matList.push(mat);
+
+        const meta = mat.userData?.baseMaterialMeta as PMXMaterialMeta | undefined;
+        const matName = (meta?.name || mat.name || mesh.name || '').normalize('NFKC').trim();
+        const isMirrorName = STAGE_MIRROR_MAT_NAME_RE.test(matName);
+        const isDummyName = STAGE_DUMMY_MAT_NAME_RE.test(matName);
+        const isZeroAlpha = meta ? meta.diffuse[3] <= 0.015 : (mat.transparent && mat.opacity <= 0.015);
+
+        // Compute bounding box of this material slot's triangles
+        let gVertCount = 0;
+        _proxyBoxTmp.makeEmpty();
+        if (posAttr) {
+          if (groups.length > 0 && arr.length > 1) {
+            for (let g = 0; g < groups.length; g++) {
+              if ((groups[g].materialIndex ?? 0) !== i) continue;
+              const end = groups[g].start + groups[g].count;
+              gVertCount += groups[g].count;
+              for (let k = groups[g].start; k < end; k++) {
+                const vi = indexAttr ? indexAttr.getX(k) : k;
+                if (vi < posAttr.count) {
+                  _proxyPosTmp.fromBufferAttribute(posAttr, vi);
+                  _proxyBoxTmp.expandByPoint(_proxyPosTmp);
+                }
+              }
+            }
+          } else {
+            gVertCount = indexAttr ? indexAttr.count : posAttr.count;
+            for (let k = 0; k < posAttr.count; k++) {
+              _proxyPosTmp.fromBufferAttribute(posAttr, k);
+              _proxyBoxTmp.expandByPoint(_proxyPosTmp);
+            }
+          }
+        }
+
+        const triCount = Math.floor(gVertCount / 3);
+        const xSpan = _proxyBoxTmp.isEmpty() ? 0 : _proxyBoxTmp.max.x - _proxyBoxTmp.min.x;
+        const ySpan = _proxyBoxTmp.isEmpty() ? 0 : _proxyBoxTmp.max.y - _proxyBoxTmp.min.y;
+        const zSpan = _proxyBoxTmp.isEmpty() ? 0 : _proxyBoxTmp.max.z - _proxyBoxTmp.min.z;
+        const midY = _proxyBoxTmp.isEmpty() ? 0 : (_proxyBoxTmp.min.y + _proxyBoxTmp.max.y) * 0.5;
+        const isUntexturedWhiteSmallQuad =
+          arr.length > 1 &&
+          meta &&
+          !meta.hasTexture &&
+          !meta.hasNeonHint &&
+          !meta.isAutoLuminous &&
+          !STAGE_KEEP_FLOOR_MAT_RE.test(matName) &&
+          triCount > 0 &&
+          triCount <= 6 &&
+          ySpan < 0.015 &&
+          Math.abs(midY) < 0.08 &&
+          xSpan > 0.3 &&
+          zSpan > 0.3 &&
+          Math.max(xSpan, zSpan) < 5.0 &&
+          meta.diffuse[0] > 0.92 &&
+          meta.diffuse[1] > 0.92 &&
+          meta.diffuse[2] > 0.92;
+
+        if (isMirrorName) {
+          mat.userData.isProxyQuad = true;
+          mat.userData.proxyKind = 'mirror';
+          this.importedDetectedMirrorProxy = true;
+          if (!_proxyBoxTmp.isEmpty() && this.importedMirrorLocalY === null) {
+            this.importedMirrorLocalY = midY;
+          }
+        } else if (isDummyName || isZeroAlpha || isUntexturedWhiteSmallQuad) {
+          mat.userData.isProxyQuad = true;
+          mat.userData.proxyKind = 'dummy';
+        }
+        if (mat.userData?.isProxyQuad) {
+          mat.visible = !this.hideMirrorProxyQuads;
         }
       }
     });
     this.importedStageMaterialList = matList;
 
-    if (stageModel) {
-      const metas = stageModel.materialMetas ?? [];
-      this.importedHasALMaterials = metas.some(
-        (m) => m.isAutoLuminous || m.hasNeonHint || Math.max(...m.emissive) > 0.04
-      );
-      this.importedStageBoneRestPos = stageModel.bones.map((b) => b.position.clone());
-      this.importedStageBoneRestQuat = stageModel.bones.map((b) => b.quaternion.clone());
-      const nMorphs = Math.max(256, stageModel.pmxMorphs?.length ?? stageModel.morphNames.length);
+    if (primaryRigModel) {
+      this.importedStageBoneRestPos = primaryRigModel.bones.map((b) => b.position.clone());
+      this.importedStageBoneRestQuat = primaryRigModel.bones.map((b) => b.quaternion.clone());
+      const nMorphs = Math.max(256, primaryRigModel.pmxMorphs?.length ?? primaryRigModel.morphNames.length);
       if (this.importedStageMorphWeights.length < nMorphs) {
         this.importedStageMorphWeights = new Float32Array(nMorphs);
       }
-      const sm = stageModel.skinnedMeshes[0];
+      const sm = primaryRigModel.skinnedMeshes[0];
       const uvAttr = sm?.geometry?.getAttribute('uv') as THREE.BufferAttribute | undefined;
-      const hasUvMorph = stageModel.pmxMorphs?.some((pm) => pm.uvOffsets && pm.uvOffsets.length > 0);
+      const hasUvMorph = primaryRigModel.pmxMorphs?.some((pm) => pm.uvOffsets && pm.uvOffsets.length > 0);
       if (uvAttr && hasUvMorph) {
         this.importedStageBaseUV = new Float32Array(uvAttr.array as ArrayLike<number>);
       }
     }
 
-    // Faithful PC MMD stage grounding & scale:
-    // MMD stages (.pmx / .x) are authored around y = 0 dance floor (even when sub-floor neon rings or skydomes extend negative).
-    const box = new THREE.Box3().setFromObject(loadedObj);
+    // Faithful PC MMD stage grounding, scale & local bounding box capture
+    const box = new THREE.Box3().setFromObject(rootContainer);
+    this.importedStageLocalBox.copy(box);
+
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -1277,29 +1586,28 @@ export class StageBuilder {
       baseScale = 64 / maxHoriz;
     }
     if (Math.abs(baseScale - 1.0) > 1e-4) {
-      loadedObj.scale.multiplyScalar(baseScale);
-      box.setFromObject(loadedObj);
+      rootContainer.scale.multiplyScalar(baseScale);
+      box.setFromObject(rootContainer);
       box.getCenter(center);
     }
     this.importedStageBaseScale = baseScale;
+    this.lastAppliedStageScale = 1.0;
 
     if (!isMmdNativeStage) {
-      loadedObj.position.x -= center.x;
-      loadedObj.position.z -= center.z;
-      loadedObj.position.y -= box.min.y;
+      rootContainer.position.x -= center.x;
+      rootContainer.position.z -= center.z;
+      rootContainer.position.y -= box.min.y;
     } else {
-      // Keep centered dancer origin on x=0, z=0 unless the entire stage mesh lies outside origin
-      if (box.min.x > 1.5 || box.max.x < -1.5) loadedObj.position.x -= center.x;
-      if (box.min.z > 1.5 || box.max.z < -1.5) loadedObj.position.z -= center.z;
-      // Only lift/drop y=0 if the stage is clearly floating in mid-air or completely underground
+      if (box.min.x > 1.5 || box.max.x < -1.5) rootContainer.position.x -= center.x;
+      if (box.min.z > 1.5 || box.max.z < -1.5) rootContainer.position.z -= center.z;
       if (box.min.y > 0.12) {
-        loadedObj.position.y -= box.min.y;
+        rootContainer.position.y -= box.min.y;
       } else if (box.max.y < -0.15) {
-        loadedObj.position.y -= box.max.y;
+        rootContainer.position.y -= box.max.y;
       }
     }
-    this.importedStageBasePos.copy(loadedObj.position);
-    this.importedStageGroup.add(loadedObj);
+    this.importedStageBasePos.copy(rootContainer.position);
+    this.importedStageGroup.add(rootContainer);
 
     // Hide default procedural stage floor/walls/ceiling so imported custom stage is cleanly framed
     this.floorGroup.visible = false;
@@ -1307,8 +1615,8 @@ export class StageBuilder {
     this.ceilingGroup.visible = false;
     this.variantDecorGroup.visible = false;
 
-    const alCount = (stageModel?.materialMetas ?? []).filter((m) => m.isAutoLuminous || m.hasNeonHint).length;
-    return `Imported 3D stage "${asset.name}"${alCount > 0 ? ` · AutoLuminous (${alCount} neon mats)` : ''}`;
+    const partsTag = loadedPartCount > 1 ? ` (${loadedPartCount} parts)` : '';
+    return `Imported 3D stage "${asset.name}"${partsTag}${totalAlCount > 0 ? ` · AutoLuminous (${totalAlCount} neon mats)` : ''}`;
   }
 
   updateImportedStageFrame(
@@ -1321,13 +1629,25 @@ export class StageBuilder {
     syncStageShaderUniforms(this.stageUniforms, cfg, lightDirView, lightColor);
 
     if (!this.importedStageObj) return;
+    this.lastAppliedStageScale = cfg.stageScale;
     this.importedStageObj.scale.setScalar(this.importedStageBaseScale * cfg.stageScale);
     this.importedStageObj.position.y = this.importedStageBasePos.y + cfg.stageOffsetY;
 
-    // Sync shadow receiving flag cleanly
+    const wantDouble = cfg.doubleSidedStage !== false;
+    const sideChanged = this.lastStageDoubleSided !== wantDouble;
+    this.lastStageDoubleSided = wantDouble;
+
+    // Sync shadow receiving flag & double-sided rendering cleanly
     const receiveShadow = Boolean(cfg.stageShadowReceive);
     for (let i = 0; i < this.importedStageMaterialList.length; i++) {
       const m = this.importedStageMaterialList[i];
+      if (sideChanged) {
+        const nextSide = wantDouble ? THREE.DoubleSide : ((m.userData?.defaultSide as THREE.Side | undefined) ?? THREE.FrontSide);
+        if (m.side !== nextSide) {
+          m.side = nextSide;
+          m.needsUpdate = true;
+        }
+      }
       if (m.userData?.stageMatUniforms) {
         const lu = m.userData.stageMatUniforms as StageMaterialLocalUniforms;
         const base = m.userData.baseMaterialMeta as PMXMaterialMeta | undefined;
@@ -1598,10 +1918,13 @@ export class StageBuilder {
     }
     this.importedStageObj = null;
     this.importedStageModel = null;
+    this.importedStageExtraModels = [];
     this.importedStageVMD = null;
     this.importedStageKind = null;
     this.importedStageBaseScale = 1.0;
+    this.lastAppliedStageScale = 1.0;
     this.importedStageBasePos.set(0, 0, 0);
+    this.importedStageLocalBox.makeEmpty();
     this.importedStageMorphOverrides.clear();
     this.importedStageBoneRestPos = [];
     this.importedStageBoneRestQuat = [];
@@ -1609,6 +1932,179 @@ export class StageBuilder {
     this.importedStageBaseUV = null;
     this.importedStageUVDirty = false;
     this.importedHasALMaterials = false;
+    this.importedDetectedMirrorProxy = false;
+    this.importedMirrorLocalY = null;
+    this.lastStageDoubleSided = null;
+    this.lastHideMirrorProxyQuads = null;
+    this.importedPartCount = 0;
+  }
+
+  private ensureStageReflector(texRes: number): Reflector {
+    if (this.stageReflector && this.lastReflTexRes === texRes) {
+      return this.stageReflector;
+    }
+    if (this.stageReflector) {
+      this.stageReflectorGroup.remove(this.stageReflector);
+      this.stageReflector.geometry.dispose();
+      this.stageReflector.dispose();
+      this.stageReflector = null;
+      this.stageReflectorUniforms = null;
+    }
+
+    const geo = new THREE.CircleGeometry(1.0, 48);
+    const reflector = new Reflector(geo, {
+      clipBias: 0.008,
+      textureWidth: texRes,
+      textureHeight: texRes,
+      color: 0xffffff,
+      multisample: 0,
+      shader: WORKING_FLOOR_REFLECTOR_SHADER,
+    });
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.renderOrder = 2;
+
+    const mat = reflector.material as THREE.ShaderMaterial;
+    mat.transparent = true;
+    mat.depthWrite = false;
+    mat.depthTest = true;
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -1;
+    mat.polygonOffsetUnits = -1;
+    mat.blending = THREE.CustomBlending;
+    mat.blendEquation = THREE.AddEquation;
+    mat.blendSrc = THREE.SrcAlphaFactor;
+    mat.blendDst = THREE.OneMinusSrcAlphaFactor;
+    mat.blendSrcAlpha = THREE.ZeroFactor;
+    mat.blendDstAlpha = THREE.OneFactor;
+    mat.needsUpdate = true;
+
+    const origBeforeRender = reflector.onBeforeRender;
+    reflector.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+      if (this.isMobileDevice && this.reflHalfRate && (this.reflFrameCounter & 1) === 1) {
+        return;
+      }
+      this.reflBeforeRenderHook?.();
+      try {
+        origBeforeRender.call(reflector, renderer, scene, camera, geometry, material, group);
+      } finally {
+        this.reflAfterRenderHook?.();
+      }
+    };
+
+    this.stageReflector = reflector;
+    this.stageReflectorUniforms = mat.uniforms as unknown as typeof WORKING_FLOOR_REFLECTOR_SHADER.uniforms;
+    this.lastReflTexRes = texRes;
+    this.stageReflectorGroup.add(reflector);
+    return reflector;
+  }
+
+  hasMirrorProxyDetected(): boolean {
+    return this.importedDetectedMirrorProxy;
+  }
+
+  syncStageFloorReflection(
+    cfg: StageFloorReflectionConfig | undefined,
+    stageCfg: StageAdvancedConfig,
+    focusXZ: { x: number; z: number },
+    onBeforeMirrorRender?: () => void,
+    onAfterMirrorRender?: () => void
+  ) {
+    const rc = cfg ?? DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG;
+    this.reflBeforeRenderHook = onBeforeMirrorRender ?? null;
+    this.reflAfterRenderHook = onAfterMirrorRender ?? null;
+    this.reflHalfRate = rc.halfRateMobile;
+    this.reflFrameCounter = (this.reflFrameCounter + 1) & 0xffff;
+
+    // Live-sync proxy white-quad suppression visibility when toggled
+    if (this.lastHideMirrorProxyQuads !== rc.hideMirrorProxyQuads) {
+      this.hideMirrorProxyQuads = rc.hideMirrorProxyQuads;
+      this.lastHideMirrorProxyQuads = rc.hideMirrorProxyQuads;
+      for (let i = 0; i < this.importedStageMaterialList.length; i++) {
+        const m = this.importedStageMaterialList[i];
+        if (m.userData?.isProxyQuad) {
+          m.visible = !rc.hideMirrorProxyQuads;
+        }
+      }
+    }
+
+    const hasImported = this.hasImportedStage();
+    const stageMode = stageCfg.stageMode ?? 'kawaii360';
+    const modularMirrorActive =
+      !hasImported &&
+      stageMode === 'modular' &&
+      stageCfg.floorEnabled &&
+      (stageCfg.reflectiveReflection > 0.03 || stageCfg.floorType === 'mirror');
+
+    const active =
+      !this.isSoftwareGl &&
+      (rc.enabled || modularMirrorActive) &&
+      (hasImported || stageMode !== 'modular' || stageCfg.floorEnabled);
+
+    if (!active) {
+      this.stageReflectorGroup.visible = false;
+      return;
+    }
+
+    const baseMax = this.isMobileDevice ? 512 : 1024;
+    const texRes = Math.max(
+      128,
+      Math.min(1024, Math.round((baseMax * THREE.MathUtils.clamp(rc.resolutionScale, 0.2, 1.0)) / 32) * 32)
+    );
+    const reflector = this.ensureStageReflector(texRes);
+    this.stageReflectorGroup.visible = true;
+
+    let targetY = rc.floorOffsetY;
+    let targetRadius = rc.reflectionRadius;
+    if (hasImported) {
+      const totalScale = this.importedStageBaseScale * this.lastAppliedStageScale;
+      const stageOffY = stageCfg.stageAutoLuminous?.stageOffsetY ?? 0;
+      const autoY =
+        this.importedMirrorLocalY !== null
+          ? this.importedMirrorLocalY * totalScale + (this.importedStageObj?.position.y ?? 0)
+          : stageOffY;
+      targetY = (rc.autoMatchStageFloor ? autoY : 0) + rc.floorOffsetY;
+      const wb = this.getImportedStageWorldBounds();
+      if (rc.autoMatchStageFloor && wb) {
+        targetRadius = THREE.MathUtils.clamp(Math.max(wb.horizRadius * 0.95, 5.5), 4.0, 28.0);
+      }
+    } else if (rc.autoMatchStageFloor) {
+      if (stageMode === 'modular') {
+        targetRadius = Math.max(3.5, stageCfg.floorSize * 0.55);
+      } else {
+        targetRadius = 12.0 * (stageCfg.kawaiiProperties?.stageScale ?? 1.0);
+        if ((stageCfg.kawaiiBackdrop ?? 'vanilla_normal') !== 'nothing_at_all') {
+          targetY = 0.044 + rc.floorOffsetY;
+        }
+      }
+    }
+
+    reflector.position.set(0, targetY, 0);
+    reflector.scale.set(targetRadius, targetRadius, 1);
+
+    const u = this.stageReflectorUniforms;
+    if (u) {
+      const effectiveOpacity =
+        !rc.enabled && modularMirrorActive
+          ? THREE.MathUtils.clamp(
+              stageCfg.floorType === 'mirror'
+                ? Math.max(0.45, stageCfg.reflectiveReflection)
+                : stageCfg.reflectiveReflection,
+              0.05,
+              0.92
+            )
+          : rc.opacity;
+      u.uOpacity.value = effectiveOpacity;
+      u.uFresnelPower.value = rc.fresnelPower;
+      u.uHeightFade.value = rc.heightFade;
+      u.uBlurRadius.value = rc.blurRadius;
+      u.color.value.set(rc.tintColor || '#ffffff');
+      u.uBrightness.value = rc.brightness;
+      u.uSaturation.value = rc.saturation;
+      u.uRadius.value = targetRadius;
+      u.uEdgeFeather.value = rc.edgeFeather;
+      u.uTexelSize.value.set(1 / texRes, 1 / texRes);
+      u.uFocusXZ.value.set(focusXZ.x, focusXZ.z);
+    }
   }
 
   private savedOverlayVis = {
@@ -1621,14 +2117,14 @@ export class StageBuilder {
     if (hidden) {
       this.savedOverlayVis.fog = this.grooveFogMesh.visible;
       this.savedOverlayVis.particles = this.particlePoints.visible;
-      this.savedOverlayVis.reflector = this.reflectorFloor ? this.reflectorFloor.visible : false;
+      this.savedOverlayVis.reflector = this.stageReflectorGroup.visible;
       this.grooveFogMesh.visible = false;
       this.particlePoints.visible = false;
-      if (this.reflectorFloor) this.reflectorFloor.visible = false;
+      this.stageReflectorGroup.visible = false;
     } else {
       this.grooveFogMesh.visible = this.savedOverlayVis.fog;
       this.particlePoints.visible = this.savedOverlayVis.particles;
-      if (this.reflectorFloor) this.reflectorFloor.visible = this.savedOverlayVis.reflector;
+      this.stageReflectorGroup.visible = this.savedOverlayVis.reflector;
     }
   }
 
@@ -1636,9 +2132,12 @@ export class StageBuilder {
     this.clearImportedStage();
     this.disposeVariantDecor();
     this.clearOutlineLines();
-    if (this.reflectorFloor) {
-      this.reflectorFloor.geometry.dispose();
-      this.reflectorFloor.dispose();
+    if (this.stageReflector) {
+      this.stageReflectorGroup.remove(this.stageReflector);
+      this.stageReflector.geometry.dispose();
+      this.stageReflector.dispose();
+      this.stageReflector = null;
+      this.stageReflectorUniforms = null;
     }
     this.floorMesh.geometry.dispose();
     (this.floorMesh.material as THREE.Material).dispose();

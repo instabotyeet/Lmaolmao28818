@@ -11,8 +11,8 @@ import {
   EffectTargetScope,
   ExperimentalBodyPart,
   ExperimentalSettings,
+  FloorGroundingConfig,
   FullStudioSettingsBackup,
-  JellySnakePhysicsConfig,
   LastUsedResourcesSnapshot,
   ModularStageVariant,
   PerformanceMode,
@@ -27,6 +27,7 @@ import {
   StageAutoLuminousConfig,
   StageBackdrop,
   StageFloorPattern,
+  StageFloorReflectionConfig,
   StageFloorShape,
   StageFloorType,
   StageParticleType,
@@ -34,14 +35,19 @@ import {
   StudioAppSettings,
   UserPhysicsVault,
   VideoExportQuality,
+  ZipArchivePrefix,
+  ZipExportConfig,
   ZZZCustomPreset,
   ZZZPhysicsConfig,
 } from '../types';
 import {
   DEFAULT_CROWD_CONFIG,
   DEFAULT_EXPERIMENTAL_SETTINGS,
+  DEFAULT_FLOOR_GROUNDING_CONFIG,
   DEFAULT_STAGE_ADVANCED_CONFIG,
   DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG,
+  DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG,
+  sanitizeFloorGroundingConfig,
 } from './StageThemes';
 import { loadUserVaultRecord, saveUserVaultRecord } from './AssetCache';
 import {
@@ -75,18 +81,17 @@ import {
   DEFAULT_PMX_BULLET_CONFIG,
   sanitizePMXBulletConfig,
 } from './PMXBulletPhysicsEngine';
-import {
-  DEFAULT_JELLY_SNAKE_CONFIG,
-  sanitizeJellySnakeConfig,
-} from './JellySnakePhysicsEngine';
 import { DEFAULT_UI_HUD_SETTINGS, sanitizeUiHudSettings } from './UiTheme';
 import { DEFAULT_VMD_CAMERA_ADAPT_CONFIG, sanitizeVmdCameraAdaptConfig } from './VMDParser';
+import {
+  createDefaultAdvancedRenderConfig,
+  sanitizeAdvancedRenderConfig,
+} from './AdvancedRenderConfig';
 
 const VAULT_LOCAL_KEY = 'mmd_studio_user_vault_v1';
 const VAULT_IDB_RECORD_ID = 'physics_vault_v1';
 const ENGINE_MODE_LOCAL_KEY = 'mmd_studio_physics_engine_mode_v1';
 const PMX_BULLET_LOCAL_KEY = 'mmd_studio_pmx_bullet_v1';
-const JELLY_SNAKE_LOCAL_KEY = 'mmd_studio_jelly_snake_v1';
 const APP_SETTINGS_LOCAL_KEY = 'mmd_studio_app_settings_v1';
 const APP_SETTINGS_IDB_RECORD_ID = 'studio_app_settings_v1';
 const LAST_RESOURCES_LOCAL_KEY = 'mmd_studio_last_resources_v1';
@@ -113,6 +118,21 @@ export const DEFAULT_AUTO_LOAD_SETTINGS: AutoLoadResourcesSettings = {
   fastParallelLoad: false,
 };
 
+export const DEFAULT_ZIP_EXPORT_CONFIG: ZipExportConfig = {
+  compressionLevel: 6,
+  includeCompiledApkRoot: true,
+  includeSourceFolder: true,
+  includeAssets: true,
+  includeDocs: true,
+  includeServerFiles: true,
+  includeStageShaders: true,
+  customArchivePrefix: 'mmd-studio',
+  timestampFilenames: true,
+  platformMode: 'UNIX',
+  preferLiveServerSource: true,
+  autoExportCurrentSettings: true,
+};
+
 let hadLocalVaultOnBoot: boolean | null = null;
 let hadLocalStudioOnBoot: boolean | null = null;
 
@@ -134,30 +154,11 @@ export function loadSavedPmxBulletPhysics(): PMXBulletPhysicsConfig {
   }
 }
 
-export function loadSavedJellySnakePhysics(): JellySnakePhysicsConfig {
-  try {
-    const raw = localStorage.getItem(JELLY_SNAKE_LOCAL_KEY);
-    if (!raw) {
-      return {
-        ...DEFAULT_JELLY_SNAKE_CONFIG,
-        parts: { ...DEFAULT_JELLY_SNAKE_CONFIG.parts },
-      };
-    }
-    return sanitizeJellySnakeConfig(JSON.parse(raw), DEFAULT_JELLY_SNAKE_CONFIG);
-  } catch {
-    return {
-      ...DEFAULT_JELLY_SNAKE_CONFIG,
-      parts: { ...DEFAULT_JELLY_SNAKE_CONFIG.parts },
-    };
-  }
-}
-
 export function loadInitialUserVault(): UserPhysicsVault {
   // Always read existing local keys so legacy setups never vanish on upgrade
   const legacyZzz = loadSavedZZZPhysics();
   const legacySecond = loadSavedSecondPhysics();
   const legacyPmxBullet = loadSavedPmxBulletPhysics();
-  const legacyJellySnake = loadSavedJellySnakePhysics();
   const legacyZzzPresets = loadSavedCustomZZZPresets();
   const legacySecondPresets = loadSavedCustomSecondPresets();
   let mode: PhysicsEngineMode = 'zzz_120fps';
@@ -183,7 +184,6 @@ export function loadInitialUserVault(): UserPhysicsVault {
         zzzPhysics: legacyZzz,
         secondPhysics: legacySecond,
         pmxBulletPhysics: legacyPmxBullet,
-        jellySnakePhysics: legacyJellySnake,
         zzzCustomPresets: legacyZzzPresets,
         secondCustomPresets: legacySecondPresets,
       };
@@ -196,7 +196,6 @@ export function loadInitialUserVault(): UserPhysicsVault {
       zzzPhysics: legacyZzz,
       secondPhysics: legacySecond,
       pmxBulletPhysics: legacyPmxBullet,
-      jellySnakePhysics: legacyJellySnake,
       zzzCustomPresets: legacyZzzPresets,
       secondCustomPresets: legacySecondPresets,
     });
@@ -209,7 +208,6 @@ export function loadInitialUserVault(): UserPhysicsVault {
       zzzPhysics: legacyZzz,
       secondPhysics: legacySecond,
       pmxBulletPhysics: legacyPmxBullet,
-      jellySnakePhysics: legacyJellySnake,
       zzzCustomPresets: legacyZzzPresets,
       secondCustomPresets: legacySecondPresets,
     };
@@ -239,10 +237,6 @@ export function normalizeVault(
     ? sanitizePMXBulletConfig(raw.pmxBulletPhysics, DEFAULT_PMX_BULLET_CONFIG)
     : sanitizePMXBulletConfig(fallback.pmxBulletPhysics, DEFAULT_PMX_BULLET_CONFIG);
 
-  const jellySnakePhysics = raw.jellySnakePhysics
-    ? sanitizeJellySnakeConfig(raw.jellySnakePhysics, DEFAULT_JELLY_SNAKE_CONFIG)
-    : sanitizeJellySnakeConfig(fallback.jellySnakePhysics, DEFAULT_JELLY_SNAKE_CONFIG);
-
   const zzzCustomPresets: ZZZCustomPreset[] = Array.isArray(raw.zzzCustomPresets)
     ? raw.zzzCustomPresets
         .filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && x.config)
@@ -268,7 +262,6 @@ export function normalizeVault(
     zzzPhysics,
     secondPhysics,
     pmxBulletPhysics,
-    jellySnakePhysics,
     zzzCustomPresets,
     secondCustomPresets,
   };
@@ -285,9 +278,6 @@ function flushVaultLocal(vault: UserPhysicsVault): void {
     localStorage.setItem(ENGINE_MODE_LOCAL_KEY, vault.physicsEngineMode);
     if (vault.pmxBulletPhysics) {
       localStorage.setItem(PMX_BULLET_LOCAL_KEY, JSON.stringify(vault.pmxBulletPhysics));
-    }
-    if (vault.jellySnakePhysics) {
-      localStorage.setItem(JELLY_SNAKE_LOCAL_KEY, JSON.stringify(vault.jellySnakePhysics));
     }
     saveZZZPhysics(vault.zzzPhysics);
     saveSecondPhysics(vault.secondPhysics);
@@ -420,7 +410,6 @@ const VALID_DOCK_TABS = new Set<DockTab>([
   'resource_editor',
   'stages',
   'physics',
-  'jelly_physics',
   'motion',
   'shaders',
   'rendering',
@@ -472,13 +461,30 @@ function sanitizeHexColor(v: unknown, fallback: string): string {
   return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim() : fallback;
 }
 
-export const STUDIO_SETTINGS_SCHEMA_VERSION = 12;
+export const STUDIO_SETTINGS_SCHEMA_VERSION = 15;
+
+export function migrateLegacyShaderId(rawId: unknown): ShaderId | null {
+  if (typeof rawId !== 'string') return null;
+  if (rawId === 'matte' || rawId === 'metallic' || rawId === 'blender_wet_sugarcoat') {
+    return rawId;
+  }
+  if (rawId === 'ue5_pbr' || rawId === 'bodycam' || rawId === 'rtx_studio' || rawId === 'toon' || rawId === 'simple_anime') {
+    return 'matte';
+  }
+  if (rawId === 'dlss5') {
+    return 'metallic';
+  }
+  if (rawId === 'wet_clearcoat') {
+    return 'blender_wet_sugarcoat';
+  }
+  return null;
+}
 
 export function createDefaultStudioAppSettings(): StudioAppSettings {
   return {
     version: STUDIO_SETTINGS_SCHEMA_VERSION,
     updatedAt: Date.now(),
-    shaderId: 'ue5_pbr',
+    shaderId: 'matte',
     shaderSettings: createDefaultShaderSettingsMap(),
     backdrop: 'obsidian',
     showGrid: true,
@@ -494,6 +500,7 @@ export function createDefaultStudioAppSettings(): StudioAppSettings {
     cameraPresets: loadSavedCameraPresets(),
     camKeyframes: [],
     vmdCameraAdapt: { ...DEFAULT_VMD_CAMERA_ADAPT_CONFIG },
+    floorGrounding: { ...DEFAULT_FLOOR_GROUNDING_CONFIG },
     perfMode: 'helio_60fps',
     audioVolume: 0.85,
     audioMuted: false,
@@ -526,11 +533,70 @@ export function createDefaultStudioAppSettings(): StudioAppSettings {
         ? 30
         : 60,
     autoLoadSettings: { ...DEFAULT_AUTO_LOAD_SETTINGS },
+    advancedRender: createDefaultAdvancedRenderConfig(),
+    zipExportConfig: { ...DEFAULT_ZIP_EXPORT_CONFIG },
   };
 }
 
 function clampNum(val: unknown, min: number, max: number, fallback: number): number {
   return typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
+}
+
+const VALID_ZIP_PREFIXES = new Set<ZipArchivePrefix>([
+  'mmd-studio',
+  'mmd-mobile',
+  'mmd-release',
+  'mmd-backup',
+]);
+
+export function sanitizeZipExportConfig(
+  raw: unknown,
+  fallback: ZipExportConfig = DEFAULT_ZIP_EXPORT_CONFIG
+): ZipExportConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...fallback };
+  }
+  const inc = raw as Partial<ZipExportConfig>;
+  return {
+    compressionLevel: Math.round(clampNum(inc.compressionLevel, 0, 9, fallback.compressionLevel)),
+    includeCompiledApkRoot:
+      typeof inc.includeCompiledApkRoot === 'boolean'
+        ? inc.includeCompiledApkRoot
+        : fallback.includeCompiledApkRoot,
+    includeSourceFolder:
+      typeof inc.includeSourceFolder === 'boolean'
+        ? inc.includeSourceFolder
+        : fallback.includeSourceFolder,
+    includeAssets:
+      typeof inc.includeAssets === 'boolean' ? inc.includeAssets : fallback.includeAssets,
+    includeDocs:
+      typeof inc.includeDocs === 'boolean' ? inc.includeDocs : fallback.includeDocs,
+    includeServerFiles:
+      typeof inc.includeServerFiles === 'boolean'
+        ? inc.includeServerFiles
+        : fallback.includeServerFiles,
+    includeStageShaders:
+      typeof inc.includeStageShaders === 'boolean'
+        ? inc.includeStageShaders
+        : fallback.includeStageShaders,
+    customArchivePrefix:
+      typeof inc.customArchivePrefix === 'string' && VALID_ZIP_PREFIXES.has(inc.customArchivePrefix as ZipArchivePrefix)
+        ? (inc.customArchivePrefix as ZipArchivePrefix)
+        : fallback.customArchivePrefix,
+    timestampFilenames:
+      typeof inc.timestampFilenames === 'boolean'
+        ? inc.timestampFilenames
+        : fallback.timestampFilenames,
+    platformMode: inc.platformMode === 'DOS' || inc.platformMode === 'UNIX' ? inc.platformMode : fallback.platformMode,
+    preferLiveServerSource:
+      typeof inc.preferLiveServerSource === 'boolean'
+        ? inc.preferLiveServerSource
+        : fallback.preferLiveServerSource,
+    autoExportCurrentSettings:
+      typeof inc.autoExportCurrentSettings === 'boolean'
+        ? inc.autoExportCurrentSettings
+        : fallback.autoExportCurrentSettings,
+  };
 }
 
 export function sanitizeAutoLoadSettings(
@@ -566,17 +632,20 @@ export function normalizeStudioAppSettings(
   raw: Partial<StudioAppSettings>,
   fallback: StudioAppSettings
 ): StudioAppSettings {
+  const migratedId = migrateLegacyShaderId(raw.shaderId);
   const shaderId: ShaderId =
-    typeof raw.shaderId === 'string' && VALID_SHADER_IDS.has(raw.shaderId as ShaderId)
-      ? (raw.shaderId as ShaderId)
+    migratedId && VALID_SHADER_IDS.has(migratedId)
+      ? migratedId
       : fallback.shaderId;
 
-  // NEVER discard or wipe existing user shader values across schema updates; always preserve & merge
+  // Preserve & migrate existing user shader values cleanly across schema updates
   const shaderSettings = createDefaultShaderSettingsMap();
+  const rawMap = raw.shaderSettings as Record<string, Partial<ShaderParams> | undefined> | undefined;
   for (const preset of SHADER_PRESETS) {
     const id = preset.id;
     const base = fallback.shaderSettings[id] ?? DEFAULT_PER_SHADER_PARAMS[id];
-    const incoming = raw.shaderSettings?.[id];
+    const legacyKey = id === 'matte' ? 'ue5_pbr' : id === 'metallic' ? 'dlss5' : 'wet_clearcoat';
+    const incoming = rawMap?.[id] ?? rawMap?.[legacyKey];
     if (incoming && typeof incoming === 'object') {
       const cleaned: ShaderParams = { ...base };
       (Object.keys(DEFAULT_PER_SHADER_PARAMS[id]) as (keyof ShaderParams)[]).forEach((k) => {
@@ -702,8 +771,48 @@ export function normalizeStudioAppSettings(
             typeof incAL.fallbackNeonDetect === 'boolean' ? incAL.fallbackNeonDetect : fbAL.fallbackNeonDetect,
           stageScale: clampNum(incAL.stageScale, 0.25, 2.5, fbAL.stageScale),
           stageOffsetY: clampNum(incAL.stageOffsetY, -3.0, 3.0, fbAL.stageOffsetY),
+          preserveOriginalColors:
+            typeof incAL.preserveOriginalColors === 'boolean'
+              ? incAL.preserveOriginalColors
+              : fbAL.preserveOriginalColors,
+          neutralLightBalance: clampNum(incAL.neutralLightBalance, 0, 1.5, fbAL.neutralLightBalance),
+          xEmissiveFidelity: clampNum(incAL.xEmissiveFidelity, 0, 1.5, fbAL.xEmissiveFidelity),
+          doubleSidedStage:
+            typeof incAL.doubleSidedStage === 'boolean'
+              ? incAL.doubleSidedStage
+              : fbAL.doubleSidedStage,
         }
       : { ...fbAL };
+
+  const fbFR = fbStage.floorReflection ?? DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG;
+  const incFR = incStage?.floorReflection;
+  const floorReflection: StageFloorReflectionConfig =
+    incFR && typeof incFR === 'object'
+      ? {
+          enabled: typeof incFR.enabled === 'boolean' ? incFR.enabled : fbFR.enabled,
+          opacity: clampNum(incFR.opacity, 0.05, 0.95, fbFR.opacity),
+          fresnelPower: clampNum(incFR.fresnelPower, 0.0, 4.0, fbFR.fresnelPower),
+          heightFade: clampNum(incFR.heightFade, 0.3, 6.0, fbFR.heightFade),
+          blurRadius: clampNum(incFR.blurRadius, 0.0, 2.5, fbFR.blurRadius),
+          tintColor: sanitizeHexColor(incFR.tintColor, fbFR.tintColor),
+          brightness: clampNum(incFR.brightness, 0.3, 2.0, fbFR.brightness),
+          saturation: clampNum(incFR.saturation, 0.0, 2.0, fbFR.saturation),
+          floorOffsetY: clampNum(incFR.floorOffsetY, -0.25, 0.25, fbFR.floorOffsetY),
+          autoMatchStageFloor:
+            typeof incFR.autoMatchStageFloor === 'boolean'
+              ? incFR.autoMatchStageFloor
+              : fbFR.autoMatchStageFloor,
+          reflectionRadius: clampNum(incFR.reflectionRadius, 3.0, 28.0, fbFR.reflectionRadius),
+          edgeFeather: clampNum(incFR.edgeFeather, 0.02, 0.85, fbFR.edgeFeather),
+          resolutionScale: clampNum(incFR.resolutionScale, 0.2, 1.0, fbFR.resolutionScale),
+          halfRateMobile:
+            typeof incFR.halfRateMobile === 'boolean' ? incFR.halfRateMobile : fbFR.halfRateMobile,
+          hideMirrorProxyQuads:
+            typeof incFR.hideMirrorProxyQuads === 'boolean'
+              ? incFR.hideMirrorProxyQuads
+              : fbFR.hideMirrorProxyQuads,
+        }
+      : { ...fbFR };
 
   const stageConfig: StageAdvancedConfig =
     incStage && typeof incStage === 'object'
@@ -727,6 +836,7 @@ export function normalizeStudioAppSettings(
               : (fbStage.kawaiiFloorFog ?? true),
           kawaiiProperties,
           stageAutoLuminous,
+          floorReflection,
           floorEnabled: typeof incStage.floorEnabled === 'boolean' ? incStage.floorEnabled : fbStage.floorEnabled,
           ceilingEnabled: typeof incStage.ceilingEnabled === 'boolean' ? incStage.ceilingEnabled : fbStage.ceilingEnabled,
           wallEnabled: typeof incStage.wallEnabled === 'boolean' ? incStage.wallEnabled : fbStage.wallEnabled,
@@ -867,6 +977,27 @@ export function normalizeStudioAppSettings(
         ? (rawTab as DockTab)
         : (fallback.activeTab ?? 'resource_editor');
 
+  let advancedRender = sanitizeAdvancedRenderConfig(
+    raw.advancedRender,
+    fallback.advancedRender ?? createDefaultAdvancedRenderConfig()
+  );
+  const isPreV14Mobile =
+    (typeof raw.version !== 'number' || raw.version < 14) &&
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 820 || /Android|Mobile|Mali|Helio/i.test(navigator.userAgent));
+  if (isPreV14Mobile && advancedRender.quality.presetId === 'balanced_mobile') {
+    advancedRender = {
+      ...advancedRender,
+      quality: {
+        ...advancedRender.quality,
+        dynamicResTargetFps: Math.min(advancedRender.quality.dynamicResTargetFps, 30),
+        dynamicResMinScale: Math.min(advancedRender.quality.dynamicResMinScale, 0.55),
+        maxAnisotropy: 1,
+        postFxPrecision: 'fast_rgba8',
+      },
+    };
+  }
+
   return {
     version: STUDIO_SETTINGS_SCHEMA_VERSION,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
@@ -896,6 +1027,10 @@ export function normalizeStudioAppSettings(
             raw.vmdCameraAdapt,
             fallback.vmdCameraAdapt ?? DEFAULT_VMD_CAMERA_ADAPT_CONFIG
           ),
+    floorGrounding: sanitizeFloorGroundingConfig(
+      raw.floorGrounding,
+      fallback.floorGrounding ?? DEFAULT_FLOOR_GROUNDING_CONFIG
+    ),
     perfMode,
     audioVolume: clampNum(raw.audioVolume, 0, 1, fallback.audioVolume),
     audioMuted: typeof raw.audioMuted === 'boolean' ? raw.audioMuted : fallback.audioMuted,
@@ -930,6 +1065,11 @@ export function normalizeStudioAppSettings(
     autoLoadSettings: sanitizeAutoLoadSettings(
       raw.autoLoadSettings,
       fallback.autoLoadSettings ?? DEFAULT_AUTO_LOAD_SETTINGS
+    ),
+    advancedRender,
+    zipExportConfig: sanitizeZipExportConfig(
+      raw.zipExportConfig,
+      fallback.zipExportConfig ?? DEFAULT_ZIP_EXPORT_CONFIG
     ),
   };
 }

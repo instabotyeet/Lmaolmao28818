@@ -9,6 +9,7 @@ import {
   VmdCameraAdaptConfig,
   VmdCameraOrientationMode,
 } from '../types';
+import type { StageWorldBounds } from './StageBuilder';
 
 export const DEFAULT_VMD_CAMERA_ADAPT_CONFIG: VmdCameraAdaptConfig = {
   orientationMode: 'auto',
@@ -26,6 +27,16 @@ export const DEFAULT_VMD_CAMERA_ADAPT_CONFIG: VmdCameraAdaptConfig = {
   vmdHeightOffset: 0.00,
   vmdDistanceBias: 0.00,
   floorClearance: 0.06,
+  portraitFovRatioBalance: 0.65,
+  stageBoundsAdaptEnabled: true,
+  smallStageZoomCompress: 0.72,
+  stageZoomRefRadius: 8.0,
+  minStageCamDist: 0.55,
+  maxStageCamDist: 9.5,
+  clampCameraInsideWalls: true,
+  stageWallPadding: 0.35,
+  clampCeilingHeight: true,
+  freeCamStageClamp: true,
 };
 
 function clampFinite(v: unknown, min: number, max: number, fb: number): number {
@@ -56,6 +67,28 @@ export function sanitizeVmdCameraAdaptConfig(
     vmdHeightOffset: clampFinite(raw?.vmdHeightOffset, -1.0, 1.0, fallback.vmdHeightOffset),
     vmdDistanceBias: clampFinite(raw?.vmdDistanceBias, -2.0, 3.0, fallback.vmdDistanceBias),
     floorClearance: clampFinite(raw?.floorClearance, 0.0, 0.5, fallback.floorClearance),
+    portraitFovRatioBalance: clampFinite(raw?.portraitFovRatioBalance, 0, 1, fallback.portraitFovRatioBalance),
+    stageBoundsAdaptEnabled:
+      typeof raw?.stageBoundsAdaptEnabled === 'boolean'
+        ? raw.stageBoundsAdaptEnabled
+        : fallback.stageBoundsAdaptEnabled,
+    smallStageZoomCompress: clampFinite(raw?.smallStageZoomCompress, 0, 1, fallback.smallStageZoomCompress),
+    stageZoomRefRadius: clampFinite(raw?.stageZoomRefRadius, 3, 20, fallback.stageZoomRefRadius),
+    minStageCamDist: clampFinite(raw?.minStageCamDist, 0.25, 2.5, fallback.minStageCamDist),
+    maxStageCamDist: clampFinite(raw?.maxStageCamDist, 2, 40, fallback.maxStageCamDist),
+    clampCameraInsideWalls:
+      typeof raw?.clampCameraInsideWalls === 'boolean'
+        ? raw.clampCameraInsideWalls
+        : fallback.clampCameraInsideWalls,
+    stageWallPadding: clampFinite(raw?.stageWallPadding, 0.05, 1.5, fallback.stageWallPadding),
+    clampCeilingHeight:
+      typeof raw?.clampCeilingHeight === 'boolean'
+        ? raw.clampCeilingHeight
+        : fallback.clampCeilingHeight,
+    freeCamStageClamp:
+      typeof raw?.freeCamStageClamp === 'boolean'
+        ? raw.freeCamStageClamp
+        : fallback.freeCamStageClamp,
   };
 }
 
@@ -911,8 +944,98 @@ export interface VMDCameraEvalResult {
 }
 
 /**
+ * Ray-clip / clamp camera position inside imported custom stage walls & ceiling
+ * without changing the camera viewing angle when target is inside stage bounds.
+ */
+export function clampPositionInsideStageBounds(
+  pos: THREE.Vector3,
+  target: THREE.Vector3,
+  stageBounds: StageWorldBounds | null | undefined,
+  adaptConfig: VmdCameraAdaptConfig,
+  stageFloorY = 0
+): boolean {
+  let clamped = false;
+  const minFloorY = stageFloorY + Math.max(0, adaptConfig.floorClearance ?? 0.06);
+  if (adaptConfig.floorClearance > 1e-4 && pos.y < minFloorY) {
+    pos.y = minFloorY;
+    clamped = true;
+  }
+
+  if (!stageBounds || !adaptConfig.stageBoundsAdaptEnabled) {
+    return clamped;
+  }
+
+  const doWalls = adaptConfig.clampCameraInsideWalls;
+  const doCeil = adaptConfig.clampCeilingHeight && stageBounds.max.y >= stageFloorY + 2.25;
+  if (!doWalls && !doCeil) {
+    return clamped;
+  }
+
+  const halfX = Math.max(0.45, (stageBounds.max.x - stageBounds.min.x) * 0.5);
+  const halfZ = Math.max(0.45, (stageBounds.max.z - stageBounds.min.z) * 0.5);
+  const padX = Math.min(adaptConfig.stageWallPadding, halfX * 0.45);
+  const padZ = Math.min(adaptConfig.stageWallPadding, halfZ * 0.45);
+  const minX = stageBounds.min.x + padX;
+  const maxX = stageBounds.max.x - padX;
+  const minZ = stageBounds.min.z + padZ;
+  const maxZ = stageBounds.max.z - padZ;
+
+  const stageSpanY = Math.max(0.5, stageBounds.max.y - stageFloorY);
+  const ceilPad = Math.min(adaptConfig.stageWallPadding, stageSpanY * 0.25);
+  const maxY = doCeil && stageBounds.max.y - ceilPad > minFloorY + 0.65
+    ? stageBounds.max.y - ceilPad
+    : Infinity;
+
+  // Clip ray from target -> pos against active stage box boundaries
+  let tHit = 1.0;
+  const dx = pos.x - target.x;
+  const dy = pos.y - target.y;
+  const dz = pos.z - target.z;
+
+  const targetInsideXZ =
+    target.x >= minX && target.x <= maxX && target.z >= minZ && target.z <= maxZ;
+  const targetInsideY = target.y <= maxY;
+
+  if (doWalls && targetInsideXZ) {
+    if (dx > 1e-5 && pos.x > maxX) tHit = Math.min(tHit, (maxX - target.x) / dx);
+    else if (dx < -1e-5 && pos.x < minX) tHit = Math.min(tHit, (minX - target.x) / dx);
+
+    if (dz > 1e-5 && pos.z > maxZ) tHit = Math.min(tHit, (maxZ - target.z) / dz);
+    else if (dz < -1e-5 && pos.z < minZ) tHit = Math.min(tHit, (minZ - target.z) / dz);
+  }
+  if (doCeil && targetInsideY && dy > 1e-5 && pos.y > maxY) {
+    tHit = Math.min(tHit, (maxY - target.y) / dy);
+  }
+
+  if (tHit < 1.0) {
+    const safeT = Math.max(0.05, tHit);
+    pos.x = target.x + dx * safeT;
+    pos.y = target.y + dy * safeT;
+    pos.z = target.z + dz * safeT;
+    clamped = true;
+  }
+
+  // Fallback axis clamp when target itself sits near/outside walls
+  if (doWalls) {
+    if (pos.x < minX) { pos.x = minX; clamped = true; }
+    else if (pos.x > maxX) { pos.x = maxX; clamped = true; }
+    if (pos.z < minZ) { pos.z = minZ; clamped = true; }
+    else if (pos.z > maxZ) { pos.z = maxZ; clamped = true; }
+  }
+  if (doCeil && pos.y > maxY) {
+    pos.y = maxY;
+    clamped = true;
+  }
+  if (adaptConfig.floorClearance > 1e-4 && pos.y < minFloorY) {
+    pos.y = minFloorY;
+    clamped = true;
+  }
+  return clamped;
+}
+
+/**
  * Evaluate VMD Camera matching PC MMD / babylon-mmd (MmdCamera) exact coordinate & Bezier behavior,
- * plus orientation-aware Hor+ FOV & distance auto-adaptation for Portrait / Landscape devices.
+ * plus orientation-aware Portrait/Landscape FOV+pullback balance & custom stage bounds adaptation.
  */
 export function evaluateVMDCameraAtTime(
   vmd: ParsedVMD,
@@ -921,7 +1044,8 @@ export function evaluateVMDCameraAtTime(
   targetOut: THREE.Vector3,
   adaptConfig: VmdCameraAdaptConfig = DEFAULT_VMD_CAMERA_ADAPT_CONFIG,
   modelAnchorDelta?: THREE.Vector3,
-  stageFloorY = 0
+  stageFloorY = 0,
+  stageBounds?: StageWorldBounds | null
 ): VMDCameraEvalResult | null {
   const frames = vmd.cameraFrames;
   if (frames.length === 0) return null;
@@ -1006,10 +1130,44 @@ export function evaluateVMDCameraAtTime(
         ? false
         : aspect < 0.98;
 
+  // Compute orientation-aware FOV & balanced proportional pullback BEFORE camera placement
+  // Landscape stays 1:1 faithful to PC MMD; Portrait splits ratio compensation between mild FOV widening and distance pullback to avoid fisheye & cropping
+  const baseFov = THREE.MathUtils.clamp(fov || 30, 12, 110);
+  let adaptedFov = baseFov;
+  let portraitRatioPullback = 1.0;
+  const shouldAdaptHorPlus = isPortrait || aspect < 1.25 || adaptConfig.orientationMode === 'portrait';
+  if (shouldAdaptHorPlus && aspect < adaptConfig.referenceAspect && adaptConfig.horPlusBlend > 1e-4) {
+    const aspectRatio = THREE.MathUtils.clamp(adaptConfig.referenceAspect / aspect, 1.0, 2.25);
+    const orientScale = isPortrait ? 1.0 : 0.42;
+    const effectiveRatio = THREE.MathUtils.lerp(1.0, aspectRatio, adaptConfig.horPlusBlend * orientScale);
+    const bal = isPortrait ? THREE.MathUtils.clamp(adaptConfig.portraitFovRatioBalance ?? 0.65, 0, 1) : 0;
+    const fovRatioPart = Math.pow(effectiveRatio, 1.0 - bal);
+    const halfRad = THREE.MathUtils.degToRad(baseFov * 0.5);
+    const tanHalf = Math.tan(halfRad);
+    adaptedFov = THREE.MathUtils.radToDeg(2 * Math.atan(tanHalf * fovRatioPart));
+    if (isPortrait && bal > 1e-4) {
+      const fovCeilingPre = Math.max(baseFov, adaptConfig.maxAdaptedFov);
+      const clampedPreDeg = THREE.MathUtils.clamp(adaptedFov, 15, fovCeilingPre);
+      const clampedTan = Math.tan(THREE.MathUtils.degToRad(clampedPreDeg * 0.5));
+      const targetHalfTan = tanHalf * effectiveRatio;
+      const neededPullback = targetHalfTan / Math.max(1e-4, clampedTan);
+      portraitRatioPullback = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(1.0, Math.max(1.0, neededPullback), bal),
+        1.0,
+        1.55
+      );
+    }
+  }
+  const fovCeiling = Math.max(baseFov, adaptConfig.maxAdaptedFov);
+  const safeFov = THREE.MathUtils.clamp(adaptedFov, 15, fovCeiling);
+  if (Math.abs(camera.fov - safeFov) > 0.08) {
+    camera.fov = safeFov;
+    camera.updateProjectionMatrix();
+  }
+
   // Preserve signed distance accurately (including dist === 0 FPS/fixed-target shots)
   const rawSigned = Number.isFinite(dist) ? dist : -3.2;
   const sign = rawSigned <= 0 ? -1 : 1;
-  // Scale portrait pullback smoothly with aspect narrowness when in auto mode
   const portraitNarrowness = isPortrait
     ? THREE.MathUtils.clamp((1.0 - aspect) / 0.55, 0.35, 1.0)
     : 0;
@@ -1017,12 +1175,33 @@ export function evaluateVMDCameraAtTime(
     adaptConfig.orientationMode === 'portrait'
       ? adaptConfig.portraitDistanceScale
       : THREE.MathUtils.lerp(1.0, adaptConfig.portraitDistanceScale, portraitNarrowness);
-  const distScale = isPortrait ? effectivePortraitScale : adaptConfig.landscapeDistanceScale;
-  const mag = THREE.MathUtils.clamp(
+  const distScale = isPortrait
+    ? effectivePortraitScale * portraitRatioPullback
+    : adaptConfig.landscapeDistanceScale;
+
+  let mag = THREE.MathUtils.clamp(
     Math.abs(rawSigned) * distScale + adaptConfig.vmdDistanceBias,
     0.0,
     38.0
   );
+
+  // Small Custom Stage Zoom Compression + Min/Max Stage Distance Clamping
+  if (stageBounds && adaptConfig.stageBoundsAdaptEnabled && mag > 0.05) {
+    const refRadius = Math.max(2.0, adaptConfig.stageZoomRefRadius);
+    const stageScale = Math.min(1.0, stageBounds.horizRadius / refRadius);
+    if (stageScale < 1.0 && adaptConfig.smallStageZoomCompress > 1e-4) {
+      mag *= THREE.MathUtils.lerp(1.0, stageScale, adaptConfig.smallStageZoomCompress);
+    }
+    // Soft-knee compress oversized VMD zoom spikes before hard limit
+    const softStart = stageBounds.horizRadius * 1.05;
+    if (mag > softStart && adaptConfig.smallStageZoomCompress > 1e-4) {
+      const excess = mag - softStart;
+      mag = softStart + excess * (1.0 - adaptConfig.smallStageZoomCompress * 0.72);
+    }
+    const minD = Math.min(adaptConfig.minStageCamDist, adaptConfig.maxStageCamDist);
+    const stageMax = Math.max(minD, Math.min(adaptConfig.maxStageCamDist, stageBounds.horizRadius * 1.28));
+    mag = THREE.MathUtils.clamp(mag, minD, stageMax);
+  }
   const adjustedDist = sign * mag;
 
   // Exact babylon-mmd RotationYawPitchRoll(-ry, -rx, -rz) mapped Z -> -Z into Three.js YXZ: (+rx, +ry, -rz)
@@ -1031,11 +1210,17 @@ export function evaluateVMDCameraAtTime(
   _camOffset.set(0, 0, -adjustedDist).applyEuler(_eulerCam);
   camera.position.copy(targetOut).add(_camOffset);
 
-  // Stage Floor Collision Guard: prevent camera from clipping below the stage floor
-  const minCamFloorY = stageFloorY + Math.max(0, adaptConfig.floorClearance ?? 0.06);
-  if (adaptConfig.floorClearance > 1e-4 && camera.position.y < minCamFloorY) {
-    const lift = minCamFloorY - camera.position.y;
-    camera.position.y = minCamFloorY;
+  // Enforce Floor Clearance + Imported Stage Wall/Ceiling Containment
+  const prevY = camera.position.y;
+  const didClamp = clampPositionInsideStageBounds(
+    camera.position,
+    targetOut,
+    stageBounds,
+    adaptConfig,
+    stageFloorY
+  );
+  if (didClamp) {
+    const lift = camera.position.y - prevY;
     if (lift > 0.04) {
       const dx = targetOut.x - camera.position.x;
       const dy = targetOut.y - camera.position.y;
@@ -1051,25 +1236,6 @@ export function evaluateVMDCameraAtTime(
 
   camera.quaternion.setFromEuler(_eulerCam);
   camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-
-  // Orientation-aware Hor+ FOV adaptation:
-  // Landscape stays 1:1 faithful to PC MMD; Portrait gently preserves horizontal framing without fisheye zoom-out
-  const baseFov = THREE.MathUtils.clamp(fov || 30, 12, 110);
-  let adaptedFov = baseFov;
-  const shouldAdaptHorPlus = isPortrait || aspect < 1.25 || adaptConfig.orientationMode === 'portrait';
-  if (shouldAdaptHorPlus && aspect < adaptConfig.referenceAspect && adaptConfig.horPlusBlend > 1e-4) {
-    const aspectRatio = THREE.MathUtils.clamp(adaptConfig.referenceAspect / aspect, 1.0, 2.2);
-    const halfRad = THREE.MathUtils.degToRad(baseFov * 0.5);
-    const horPlusDeg = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfRad) * aspectRatio));
-    const orientScale = isPortrait ? 1.0 : 0.45;
-    adaptedFov = THREE.MathUtils.lerp(baseFov, horPlusDeg, adaptConfig.horPlusBlend * orientScale);
-  }
-  const fovCeiling = Math.max(baseFov, adaptConfig.maxAdaptedFov);
-  const safeFov = THREE.MathUtils.clamp(adaptedFov, 15, fovCeiling);
-  if (Math.abs(camera.fov - safeFov) > 0.08) {
-    camera.fov = safeFov;
-    camera.updateProjectionMatrix();
-  }
 
   return {
     isPortrait,

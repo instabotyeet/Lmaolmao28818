@@ -16,6 +16,7 @@ import {
   StageAutoLuminousConfig,
   StageBackdrop,
   StageFloorPattern,
+  StageFloorReflectionConfig,
   StageFloorShape,
   StageFloorType,
   StageParticleType,
@@ -25,6 +26,7 @@ import {
   ALL_STAGE_THEMES,
   DEFAULT_STAGE_ADVANCED_CONFIG,
   DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG,
+  DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG,
   MODULAR_STAGE_VARIANTS,
 } from '../../mmd/StageThemes';
 import { SliderRow } from './SliderRow';
@@ -141,6 +143,8 @@ export const StagesTab: React.FC<StagesTabProps> = React.memo(
     const stageProperties: StageProperties = config.kawaiiProperties ?? DEFAULT_STAGE_PROPERTIES;
     const stageAutoLuminous: StageAutoLuminousConfig =
       config.stageAutoLuminous ?? DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG;
+    const floorReflection: StageFloorReflectionConfig =
+      config.floorReflection ?? DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG;
 
     const currentTheme = ALL_STAGE_THEMES[config.themeIndex] || ALL_STAGE_THEMES[0];
 
@@ -198,6 +202,26 @@ export const StagesTab: React.FC<StagesTabProps> = React.memo(
       onChange({
         ...config,
         stageAutoLuminous: { ...DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG },
+      });
+    }, [config, onChange]);
+
+    const updateFloorReflection = useCallback(
+      <K extends keyof StageFloorReflectionConfig>(key: K, value: StageFloorReflectionConfig[K]) => {
+        onChange({
+          ...config,
+          floorReflection: {
+            ...floorReflection,
+            [key]: value,
+          },
+        });
+      },
+      [config, onChange, floorReflection]
+    );
+
+    const handleResetFloorReflection = useCallback(() => {
+      onChange({
+        ...config,
+        floorReflection: { ...DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG },
       });
     }, [config, onChange]);
 
@@ -1134,22 +1158,22 @@ export const StagesTab: React.FC<StagesTabProps> = React.memo(
           </button>
         </div>
 
-        {/* PC MMD AutoLuminous, Lighting, Grounding & Morphs (16 Properties) */}
+        {/* PC MMD AutoLuminous, Lighting, Grounding & Morphs (20 Properties) */}
         <div className="space-y-2 bg-[#090b0f]/80 p-2 rounded-lg border border-white/25">
           <div className="flex items-center justify-between gap-1">
             <span className="metallic-title-plate text-[10px] font-bold">
-              <Sparkles className="w-3 h-3" /> PC MMD AutoLuminous &amp; Stage Light (16)
+              <Sparkles className="w-3 h-3" /> PC MMD AutoLuminous &amp; Stage Fidelity (20)
             </span>
             <button
               onClick={handleResetAutoLuminous}
               className="min-h-[20px] px-1.5 rounded border border-white/35 bg-[#0d1016] neon-ui text-[9px] flex items-center gap-0.5 shrink-0"
-              title="Reset all 16 AutoLuminous & stage lighting properties"
+              title="Reset all 20 AutoLuminous & stage lighting properties"
             >
               <RotateCcw className="w-2.5 h-2.5" /> Reset AL
             </button>
           </div>
 
-          {/* 3 Toggle Switches (Props #1, #13, #14) */}
+          {/* 5 Toggle Switches (Props #1, #13, #14, #17, #20) */}
           <div className="grid grid-cols-3 gap-1">
             <button
               onClick={() => updateAutoLuminous('enabled', !stageAutoLuminous.enabled)}
@@ -1182,9 +1206,63 @@ export const StagesTab: React.FC<StagesTabProps> = React.memo(
               Name Neon: {stageAutoLuminous.fallbackNeonDetect ? 'ON' : 'OFF'}
             </button>
           </div>
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              onClick={() =>
+                updateAutoLuminous(
+                  'preserveOriginalColors',
+                  stageAutoLuminous.preserveOriginalColors === false
+                )
+              }
+              className={`min-h-[24px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                stageAutoLuminous.preserveOriginalColors !== false
+                  ? 'border-white bg-zinc-800/85 neon-cyan'
+                  : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+              }`}
+            >
+              Keep Stage Colors: {stageAutoLuminous.preserveOriginalColors !== false ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={() =>
+                updateAutoLuminous('doubleSidedStage', stageAutoLuminous.doubleSidedStage === false)
+              }
+              className={`min-h-[24px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                stageAutoLuminous.doubleSidedStage !== false
+                  ? 'border-white bg-zinc-800/85 neon-cyan'
+                  : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+              }`}
+            >
+              2-Sided Walls: {stageAutoLuminous.doubleSidedStage !== false ? 'ON' : 'OFF'}
+            </button>
+          </div>
 
-          {/* 13 Precision Sliders (Props #2-#12, #15-#16) */}
+          {/* 15 Precision Sliders (Props #2-#12, #15-#16, #18-#19) */}
           <div className={`flex flex-col gap-1.5 ${locked ? 'pointer-events-none opacity-75' : ''}`}>
+            <SliderRow
+              label="Neutral Light Balance"
+              description="Prevents warm/colored character shader tints from overwriting custom imported stage colors (1.00 = true white)."
+              value={stageAutoLuminous.neutralLightBalance ?? DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG.neutralLightBalance}
+              defaultValue={DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG.neutralLightBalance}
+              min={0}
+              max={1.5}
+              step={0.05}
+              unit="x"
+              locked={locked}
+              onChange={(v) => updateAutoLuminous('neutralLightBalance', v)}
+            />
+            <SliderRow
+              label="DirectX (.x) Emissive Fidelity"
+              description="Balances baked .x emissive glow against AutoLuminous bloom so glowing walls stay vibrant without blowing out."
+              value={stageAutoLuminous.xEmissiveFidelity ?? DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG.xEmissiveFidelity}
+              defaultValue={DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG.xEmissiveFidelity}
+              min={0}
+              max={1.5}
+              step={0.05}
+              unit="x"
+              rose
+              locked={locked}
+              onChange={(v) => updateAutoLuminous('xEmissiveFidelity', v)}
+            />
             <SliderRow
               label="AutoLuminous Glow Intensity"
               description="HDR radiance strength for PC MMD glowing lamps, LEDs & neon signs (SpecPower > threshold)."
@@ -1341,6 +1419,204 @@ export const StagesTab: React.FC<StagesTabProps> = React.memo(
               unit="m"
               locked={locked}
               onChange={(v) => updateAutoLuminous('stageOffsetY', v)}
+            />
+          </div>
+        </div>
+
+        {/* PC MMD WorkingFloor Planar Reflection & Proxy Suppression (15 Properties) */}
+        <div className="space-y-2 bg-[#090b0f]/80 p-2 rounded-lg border border-white/25">
+          <div className="flex items-center justify-between gap-1">
+            <span className="metallic-title-plate text-[10px] font-bold">
+              <Sparkles className="w-3 h-3" /> PC MMD Stage Floor Reflection (15)
+            </span>
+            <button
+              onClick={handleResetFloorReflection}
+              className="min-h-[20px] px-1.5 rounded border border-white/35 bg-[#0d1016] neon-ui text-[9px] flex items-center gap-0.5 shrink-0"
+              title="Reset all 15 stage floor reflection properties"
+            >
+              <RotateCcw className="w-2.5 h-2.5" /> Reset Mirror
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              onClick={() => updateFloorReflection('enabled', !floorReflection.enabled)}
+              className={`min-h-[24px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                floorReflection.enabled
+                  ? 'border-white bg-zinc-800/85 neon-cyan'
+                  : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+              }`}
+            >
+              Floor Reflection: {floorReflection.enabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={() => updateFloorReflection('autoMatchStageFloor', !floorReflection.autoMatchStageFloor)}
+              className={`min-h-[24px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                floorReflection.autoMatchStageFloor
+                  ? 'border-white bg-zinc-800/85 neon-cyan'
+                  : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+              }`}
+            >
+              Auto Fit Floor: {floorReflection.autoMatchStageFloor ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={() => updateFloorReflection('halfRateMobile', !floorReflection.halfRateMobile)}
+              className={`min-h-[24px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                floorReflection.halfRateMobile
+                  ? 'border-white bg-zinc-800/85 neon-cyan'
+                  : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+              }`}
+            >
+              Mobile 1/2 Rate: {floorReflection.halfRateMobile ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={() => updateFloorReflection('hideMirrorProxyQuads', !floorReflection.hideMirrorProxyQuads)}
+              className={`min-h-[24px] px-1.5 rounded text-[9.5px] font-semibold border ${
+                floorReflection.hideMirrorProxyQuads
+                  ? 'border-white bg-zinc-800/85 neon-cyan'
+                  : 'border-white/20 bg-[#0d1016] neon-ui opacity-65'
+              }`}
+            >
+              Hide Proxy Quads: {floorReflection.hideMirrorProxyQuads ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <label className="flex items-center justify-between gap-2 px-2 py-1 rounded border border-white/25 bg-[#0d1016] cursor-pointer">
+            <span className="text-[10px] neon-ui font-semibold">Reflection Tint Color</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9.5px] neon-cyan font-mono">{floorReflection.tintColor}</span>
+              <input
+                type="color"
+                value={floorReflection.tintColor}
+                onChange={(e) => updateFloorReflection('tintColor', e.target.value)}
+                className="w-5 h-4 p-0 border-0 bg-transparent cursor-pointer"
+              />
+            </div>
+          </label>
+
+          <div
+            className={`flex flex-col gap-1.5 ${
+              locked || !floorReflection.enabled ? 'pointer-events-none opacity-65' : ''
+            }`}
+          >
+            <SliderRow
+              label="Mirror Opacity"
+              description="Transparency blend of real-time WorkingFloor reflection over stage floor textures."
+              value={floorReflection.opacity}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.opacity}
+              min={0.05}
+              max={0.95}
+              step={0.02}
+              rose
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('opacity', v)}
+            />
+            <SliderRow
+              label="Fresnel Angle Falloff"
+              description="Boosts reflection strength at low grazing camera angles like polished stage marble."
+              value={floorReflection.fresnelPower}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.fresnelPower}
+              min={0}
+              max={4.0}
+              step={0.05}
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('fresnelPower', v)}
+            />
+            <SliderRow
+              label="Distance / Height Fade"
+              description="Keeps shoes crisp near the dancer while softly fading distant stage reflections."
+              value={floorReflection.heightFade}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.heightFade}
+              min={0.3}
+              max={6.0}
+              step={0.05}
+              unit="x"
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('heightFade', v)}
+            />
+            <SliderRow
+              label="WorkingFloor Soft Blur"
+              description="4-tap satin floor blur softening sharp mirror pixels on glossy stages."
+              value={floorReflection.blurRadius}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.blurRadius}
+              min={0}
+              max={2.5}
+              step={0.05}
+              unit="px"
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('blurRadius', v)}
+            />
+            <SliderRow
+              label="Reflection Brightness"
+              description="Adjusts reflected dancer & stage light luminance on the floor."
+              value={floorReflection.brightness}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.brightness}
+              min={0.3}
+              max={2.0}
+              step={0.05}
+              unit="x"
+              rose
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('brightness', v)}
+            />
+            <SliderRow
+              label="Reflection Saturation"
+              description="Controls color richness of reflected outfits and stage neon lights."
+              value={floorReflection.saturation}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.saturation}
+              min={0}
+              max={2.0}
+              step={0.05}
+              unit="x"
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('saturation', v)}
+            />
+            <SliderRow
+              label="Reflector Height Offset"
+              description="Fine-tunes reflection plane height above custom stage floorboards (meters)."
+              value={floorReflection.floorOffsetY}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.floorOffsetY}
+              min={-0.25}
+              max={0.25}
+              step={0.002}
+              unit="m"
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('floorOffsetY', v)}
+            />
+            <SliderRow
+              label="Reflection Radius"
+              description="Manual coverage radius (meters) when Auto Fit Floor is OFF."
+              value={floorReflection.reflectionRadius}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.reflectionRadius}
+              min={3.0}
+              max={28.0}
+              step={0.5}
+              unit="m"
+              locked={locked || !floorReflection.enabled || floorReflection.autoMatchStageFloor}
+              onChange={(v) => updateFloorReflection('reflectionRadius', v)}
+            />
+            <SliderRow
+              label="Radial Edge Feather"
+              description="Feathers outer boundary smoothly so no hard square or circular border ever shows."
+              value={floorReflection.edgeFeather}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.edgeFeather}
+              min={0.02}
+              max={0.85}
+              step={0.02}
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('edgeFeather', v)}
+            />
+            <SliderRow
+              label="Mobile RT Resolution"
+              description="Scales off-screen mirror buffer resolution (0.45x keeps Helio G96 / mobile GPUs fast)."
+              value={floorReflection.resolutionScale}
+              defaultValue={DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG.resolutionScale}
+              min={0.2}
+              max={1.0}
+              step={0.05}
+              unit="x"
+              locked={locked || !floorReflection.enabled}
+              onChange={(v) => updateFloorReflection('resolutionScale', v)}
             />
           </div>
         </div>

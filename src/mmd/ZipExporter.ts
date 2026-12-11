@@ -1,5 +1,7 @@
 import JSZip from 'jszip';
 import SOURCE_FILES from 'virtual:source-archive';
+import { ZipExportConfig } from '../types';
+import { DEFAULT_ZIP_EXPORT_CONFIG } from './SettingsVault';
 import {
   SHADER_PACK_ASSETS_README,
   SHADER_PACK_CSS,
@@ -22,6 +24,8 @@ interface CompiledAPKPayload {
   appJs: string;
   styleCss: string;
 }
+
+type SourceArchiveMap = Record<string, string>;
 
 function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -78,6 +82,53 @@ async function readTextOffline(url: string, rejectHtml = false): Promise<string 
       resolve(null);
     }
   });
+}
+
+async function getLatestSourceFiles(preferLiveServerSource: boolean): Promise<SourceArchiveMap> {
+  const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  if (preferLiveServerSource && !isFileProtocol) {
+    const urls = ['./source-archive.json', '/source-archive.json'];
+    for (const url of urls) {
+      try {
+        const raw = await readTextOffline(url, true);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const rec = parsed as SourceArchiveMap;
+          if (Object.keys(rec).length > 5) {
+            return rec;
+          }
+        }
+      } catch {
+        // Fall through to bundled virtual:source-archive snapshot
+      }
+    }
+  }
+  return SOURCE_FILES as SourceArchiveMap;
+}
+
+function getArchiveFileFromMap(archive: SourceArchiveMap, relPath: string): string | null {
+  const clean = relPath.startsWith('/') ? relPath.slice(1) : relPath;
+  const direct = archive[clean];
+  if (typeof direct === 'string') return direct;
+  const withSlash = archive[`/${clean}`];
+  return typeof withSlash === 'string' ? withSlash : null;
+}
+
+function buildZipFilename(cfg: ZipExportConfig, role: string): string {
+  const prefix = cfg.customArchivePrefix || 'mmd-studio';
+  const stamp = cfg.timestampFilenames ? `-${Date.now()}` : '';
+  return `${prefix}-${role}${stamp}.zip`;
+}
+
+function buildZipGenOptions(cfg: ZipExportConfig) {
+  const level = Math.max(0, Math.min(9, Math.round(cfg.compressionLevel)));
+  return {
+    type: 'blob' as const,
+    compression: level === 0 ? ('STORE' as const) : ('DEFLATE' as const),
+    compressionOptions: { level: Math.max(1, level) },
+    platform: cfg.platformMode === 'DOS' ? ('DOS' as const) : ('UNIX' as const),
+  };
 }
 
 async function fetchCompiledFreeWebToAPKPayload(): Promise<CompiledAPKPayload> {
@@ -209,43 +260,81 @@ async function populateAPKRootFiles(zip: JSZip, payload: CompiledAPKPayload | nu
   return count;
 }
 
-export async function downloadFreeWebToAPKBundle(): Promise<{ fileCount: number; sizeBytes: number }> {
+function shouldIncludeSourceFile(cleanPath: string, content: string, cfg: ZipExportConfig): boolean {
+  const lower = cleanPath.toLowerCase();
+  if (!cfg.includeDocs && (lower.startsWith('docs/') || lower.endsWith('.md'))) {
+    return false;
+  }
+  if (
+    !cfg.includeServerFiles &&
+    (lower === 'server.ts' ||
+      lower === 'vite.config.ts' ||
+      lower === 'tsconfig.json' ||
+      lower === '.env.example' ||
+      lower === '.gitignore')
+  ) {
+    return false;
+  }
+  if (
+    !cfg.includeAssets &&
+    (content.startsWith('__b64__:') || lower.startsWith('public/') || lower.startsWith('src/assets/'))
+  ) {
+    return false;
+  }
+  if (
+    !cfg.includeStageShaders &&
+    (lower === 'src/mmd/mobilepostfx.ts' ||
+      lower === 'src/mmd/shadersfeaturepack.ts' ||
+      lower === 'src/mmd/stagesfeaturepack.ts')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export async function downloadFreeWebToAPKBundle(
+  config: ZipExportConfig = DEFAULT_ZIP_EXPORT_CONFIG
+): Promise<{ fileCount: number; sizeBytes: number }> {
   const payload = await fetchCompiledFreeWebToAPKPayload();
   const zip = new JSZip();
   const fileCount = await populateAPKRootFiles(zip, payload);
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-    platform: 'UNIX',
-  });
+  const blob = await zip.generateAsync(buildZipGenOptions(config));
   if (blob.size < 100_000) {
     throw new Error(`FreeWebToAPK .ZIP incomplete (${blob.size} bytes). Please retry.`);
   }
-  triggerBlobDownload(blob, `mmd-studio-freewebtoapk-${Date.now()}.zip`);
+  triggerBlobDownload(blob, buildZipFilename(config, 'freewebtoapk'));
   return { fileCount, sizeBytes: blob.size };
 }
 
-export async function downloadFullSourceZip(): Promise<{ fileCount: number; sizeBytes: number }> {
+export async function downloadFullSourceZip(
+  config: ZipExportConfig = DEFAULT_ZIP_EXPORT_CONFIG,
+  currentSettingsJson?: string
+): Promise<{ fileCount: number; sizeBytes: number }> {
   const zip = new JSZip();
   let fileCount = 0;
 
-  let payload: CompiledAPKPayload | null = null;
-  try {
-    payload = await fetchCompiledFreeWebToAPKPayload();
-  } catch {
-    payload = null;
-  }
-  fileCount += await populateAPKRootFiles(zip, payload);
-
-  const sourceEntries = Object.entries(SOURCE_FILES);
-  if (sourceEntries.length === 0) {
-    throw new Error('Source archive is empty in this build.');
+  if (config.includeCompiledApkRoot) {
+    let payload: CompiledAPKPayload | null = null;
+    try {
+      payload = await fetchCompiledFreeWebToAPKPayload();
+    } catch {
+      payload = null;
+    }
+    fileCount += await populateAPKRootFiles(zip, payload);
   }
 
-  for (const [rawPath, content] of sourceEntries) {
-    if (typeof content === 'string') {
+  if (config.includeSourceFolder) {
+    const archive = await getLatestSourceFiles(config.preferLiveServerSource);
+    const sourceEntries = Object.entries(archive);
+    if (sourceEntries.length === 0) {
+      throw new Error('Source archive is empty in this build.');
+    }
+
+    for (const [rawPath, content] of sourceEntries) {
+      if (typeof content !== 'string') continue;
       const cleanPath = rawPath.startsWith('/') ? rawPath.slice(1) : rawPath;
+      if (!shouldIncludeSourceFile(cleanPath, content, config)) continue;
+
       if (content.startsWith('__b64__:')) {
         zip.file(`source/${cleanPath}`, content.slice(8), { base64: true });
       } else {
@@ -255,9 +344,18 @@ export async function downloadFullSourceZip(): Promise<{ fileCount: number; size
     }
   }
 
-  zip.file(
-    'README.txt',
-    `MMD Studio - Offline FreeWebToAPK Bundle + Complete Source Code
+  if (config.autoExportCurrentSettings && currentSettingsJson) {
+    const snapshotTarget = config.includeSourceFolder
+      ? 'source/studio-settings-snapshot.json'
+      : 'studio-settings-snapshot.json';
+    zip.file(snapshotTarget, currentSettingsJson);
+    fileCount++;
+  }
+
+  if (config.includeDocs || fileCount === 0) {
+    zip.file(
+      'README.txt',
+      `MMD Studio - Offline FreeWebToAPK Bundle + Complete Live Source Code
 ===========================================================================
 Root files (index.html, app.js, style.css, icon.png, manifest.json):
 - 100% offline compiled HTML5 bundle ready to upload directly to FreeWebToAPK / WebFreeAPK.
@@ -269,51 +367,68 @@ Editable TypeScript/Vite source code is located in the source/ folder:
 1. cd source
 2. npm install
 3. npm run build`
-  );
-  fileCount++;
+    );
+    fileCount++;
+  }
 
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-    platform: 'UNIX',
-  });
-  if (blob.size < 100_000) {
+  const blob = await zip.generateAsync(buildZipGenOptions(config));
+  if (blob.size < 1000) {
     throw new Error(`Source .ZIP incomplete (${blob.size} bytes). Please retry.`);
   }
-  triggerBlobDownload(blob, `mmd-studio-source-${Date.now()}.zip`);
+  triggerBlobDownload(blob, buildZipFilename(config, 'source'));
   return { fileCount, sizeBytes: blob.size };
 }
 
-function getArchiveSourceFile(relPath: string): string | null {
-  const clean = relPath.startsWith('/') ? relPath.slice(1) : relPath;
-  const direct = SOURCE_FILES[clean];
-  if (typeof direct === 'string') return direct;
-  const withSlash = SOURCE_FILES[`/${clean}`];
-  return typeof withSlash === 'string' ? withSlash : null;
-}
-
-export async function downloadShadersFeaturePackZip(): Promise<{ fileCount: number }> {
+export async function downloadShadersFeaturePackZip(
+  config: ZipExportConfig = DEFAULT_ZIP_EXPORT_CONFIG
+): Promise<{ fileCount: number }> {
+  const archive = await getLatestSourceFiles(config.preferLiveServerSource);
   const zip = new JSZip();
   let fileCount = 0;
 
-  const liveFiles = [
+  const requiredFiles = [
     'src/mmd/ShaderLibrary.ts',
+    'src/mmd/AdvancedRenderConfig.ts',
     'src/components/dock/ShadersTab.tsx',
     'src/components/dock/SliderRow.tsx',
     'src/mmd/UiTheme.ts',
   ];
 
-  for (const path of liveFiles) {
-    const content = getArchiveSourceFile(path);
+  for (const relPath of requiredFiles) {
+    const content = getArchiveFileFromMap(archive, relPath);
     if (!content) {
-      throw new Error(`Missing shader source file in archive: ${path}`);
+      throw new Error(`Missing shader source file in archive: ${relPath}`);
     }
-    zip.file(path, content);
+    zip.file(relPath, content);
     fileCount++;
   }
 
-  zip.file('src/types.ts', SHADER_PACK_TYPES_TS);
+  const optionalModernShaderFiles = [
+    ...(config.includeStageShaders ? ['src/mmd/MobilePostFX.ts'] : []),
+    ...(config.includeAssets ? ['src/assets/images/wet_sugarcoat_droplets_4k_1796861594619.jpg'] : []),
+    'src/components/dock/render/SkinShaderPanel.tsx',
+    'src/components/dock/render/WetCoatPanel.tsx',
+    'src/components/dock/render/HairShaderPanel.tsx',
+    'src/components/dock/render/ToonOutlinePanel.tsx',
+    'src/components/dock/render/LightingRigPanel.tsx',
+    'src/components/dock/render/MaterialSlotsPanel.tsx',
+    'src/components/dock/render/ShaderPerfDocsPanel.tsx',
+  ];
+
+  for (const relPath of optionalModernShaderFiles) {
+    const content = getArchiveFileFromMap(archive, relPath);
+    if (content) {
+      if (content.startsWith('__b64__:')) {
+        zip.file(relPath, content.slice('__b64__:'.length), { base64: true });
+      } else {
+        zip.file(relPath, content);
+      }
+      fileCount++;
+    }
+  }
+
+  const liveTypes = getArchiveFileFromMap(archive, 'src/types.ts');
+  zip.file('src/types.ts', liveTypes ?? SHADER_PACK_TYPES_TS);
   fileCount++;
 
   zip.file('src/mmd/ShaderEngineHook.ts', SHADER_PACK_ENGINE_HOOK_TS);
@@ -322,23 +437,27 @@ export async function downloadShadersFeaturePackZip(): Promise<{ fileCount: numb
   zip.file('src/styles/shader-ui.css', SHADER_PACK_CSS);
   fileCount++;
 
-  zip.file('assets/README.md', SHADER_PACK_ASSETS_README);
-  fileCount++;
+  if (config.includeDocs) {
+    const shaderDocs = getArchiveFileFromMap(archive, 'docs/SHADER_ARCHITECTURE.md');
+    if (shaderDocs) {
+      zip.file('docs/SHADER_ARCHITECTURE.md', shaderDocs);
+      fileCount++;
+    }
+    zip.file('assets/README.md', SHADER_PACK_ASSETS_README);
+    fileCount++;
+    zip.file('FEATURE_MANIFEST.md', SHADER_PACK_FEATURE_MANIFEST_MD);
+    fileCount++;
+  }
 
-  zip.file('FEATURE_MANIFEST.md', SHADER_PACK_FEATURE_MANIFEST_MD);
-  fileCount++;
-
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-    platform: 'UNIX',
-  });
-  triggerBlobDownload(blob, `mmd-studio-shaders-feature-pack-${Date.now()}.zip`);
+  const blob = await zip.generateAsync(buildZipGenOptions(config));
+  triggerBlobDownload(blob, buildZipFilename(config, 'shaders-feature-pack'));
   return { fileCount };
 }
 
-export async function downloadStagesFeaturePackZip(): Promise<{ fileCount: number }> {
+export async function downloadStagesFeaturePackZip(
+  config: ZipExportConfig = DEFAULT_ZIP_EXPORT_CONFIG
+): Promise<{ fileCount: number }> {
+  const archive = await getLatestSourceFiles(config.preferLiveServerSource);
   const zip = new JSZip();
   let fileCount = 0;
 
@@ -346,51 +465,60 @@ export async function downloadStagesFeaturePackZip(): Promise<{ fileCount: numbe
     'src/mmd/KawaiiStageEngine.ts',
     'src/mmd/StageDecorGeometry.ts',
     'src/mmd/StageThemes.ts',
+    'src/mmd/AdvancedRenderConfig.ts',
+    'src/mmd/AutoTranslator.ts',
+    'src/mmd/PMXParser.ts',
+    'src/mmd/DirectXLoader.ts',
+    'src/mmd/VMDParser.ts',
+    ...(config.includeStageShaders ? ['src/mmd/ShaderLibrary.ts'] : []),
     'src/components/dock/StagesTab.tsx',
     'src/components/dock/SliderRow.tsx',
     'src/mmd/UiTheme.ts',
   ];
 
-  for (const path of liveStageTextFiles) {
-    const content = getArchiveSourceFile(path);
+  for (const relPath of liveStageTextFiles) {
+    const content = getArchiveFileFromMap(archive, relPath);
     if (!content) {
-      throw new Error(`Missing stage source file in archive: ${path}`);
+      throw new Error(`Missing stage source file in archive: ${relPath}`);
     }
-    zip.file(path, content);
+    zip.file(relPath, content);
     fileCount++;
   }
 
-  const rawStageBuilder = getArchiveSourceFile('src/mmd/StageBuilder.ts');
+  const rawStageBuilder = getArchiveFileFromMap(archive, 'src/mmd/StageBuilder.ts');
   if (!rawStageBuilder) {
     throw new Error('Missing stage source file in archive: src/mmd/StageBuilder.ts');
   }
   zip.file('src/mmd/StageBuilder.ts', adaptStageBuilderForPack(rawStageBuilder));
   fileCount++;
 
-  const stageTextureAssets = [
-    'src/assets/images/love_neon_outline_1796182713274.jpg',
-    'src/assets/images/sakura_neon_outline_1796183022130.jpg',
-    'src/assets/images/butterfly_neon_outline_1796183023208.jpg',
-    'src/assets/images/crystal_bow_outline_1796183024434.jpg',
-    'src/assets/images/girly_sparkle_glint_1796182713800.jpg',
-    'src/assets/images/neon_flame_ribbon_1796354250958.jpg',
-    'src/assets/images/neon_fire_orb_1796354251223.jpg',
-  ];
+  if (config.includeAssets) {
+    const stageTextureAssets = [
+      'src/assets/images/love_neon_outline_1796182713274.jpg',
+      'src/assets/images/sakura_neon_outline_1796183022130.jpg',
+      'src/assets/images/butterfly_neon_outline_1796183023208.jpg',
+      'src/assets/images/crystal_bow_outline_1796183024434.jpg',
+      'src/assets/images/girly_sparkle_glint_1796182713800.jpg',
+      'src/assets/images/neon_flame_ribbon_1796354250958.jpg',
+      'src/assets/images/neon_fire_orb_1796354251223.jpg',
+    ];
 
-  for (const assetPath of stageTextureAssets) {
-    const content = getArchiveSourceFile(assetPath);
-    if (!content) {
-      throw new Error(`Missing stage texture asset in archive: ${assetPath}`);
+    for (const assetPath of stageTextureAssets) {
+      const content = getArchiveFileFromMap(archive, assetPath);
+      if (!content) {
+        throw new Error(`Missing stage texture asset in archive: ${assetPath}`);
+      }
+      if (content.startsWith('__b64__:')) {
+        zip.file(assetPath, content.slice(8), { base64: true });
+      } else {
+        zip.file(assetPath, content);
+      }
+      fileCount++;
     }
-    if (content.startsWith('__b64__:')) {
-      zip.file(assetPath, content.slice(8), { base64: true });
-    } else {
-      zip.file(assetPath, content);
-    }
-    fileCount++;
   }
 
-  zip.file('src/types.ts', STAGE_PACK_TYPES_TS);
+  const liveTypes = getArchiveFileFromMap(archive, 'src/types.ts');
+  zip.file('src/types.ts', liveTypes ?? STAGE_PACK_TYPES_TS);
   fileCount++;
 
   zip.file('src/mmd/StageImporter.ts', STAGE_PACK_IMPORTER_TS);
@@ -402,18 +530,14 @@ export async function downloadStagesFeaturePackZip(): Promise<{ fileCount: numbe
   zip.file('src/styles/stage-ui.css', STAGE_PACK_CSS);
   fileCount++;
 
-  zip.file('assets/README.md', STAGE_PACK_ASSETS_README);
-  fileCount++;
+  if (config.includeDocs) {
+    zip.file('assets/README.md', STAGE_PACK_ASSETS_README);
+    fileCount++;
+    zip.file('FEATURE_MANIFEST.md', STAGE_PACK_FEATURE_MANIFEST_MD);
+    fileCount++;
+  }
 
-  zip.file('FEATURE_MANIFEST.md', STAGE_PACK_FEATURE_MANIFEST_MD);
-  fileCount++;
-
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-    platform: 'UNIX',
-  });
-  triggerBlobDownload(blob, `mmd-studio-stages-feature-pack-${Date.now()}.zip`);
+  const blob = await zip.generateAsync(buildZipGenOptions(config));
+  triggerBlobDownload(blob, buildZipFilename(config, 'stages-feature-pack'));
   return { fileCount };
 }

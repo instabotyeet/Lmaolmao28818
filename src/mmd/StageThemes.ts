@@ -2,9 +2,11 @@ import {
   CrowdSilhouetteConfig,
   DEFAULT_STAGE_PROPERTIES,
   ExperimentalSettings,
+  FloorGroundingConfig,
   ModularStageVariant,
   StageAdvancedConfig,
   StageAutoLuminousConfig,
+  StageFloorReflectionConfig,
   StageParticleType,
   StageThemeConfig,
 } from '../types';
@@ -199,6 +201,28 @@ export const DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG: StageAutoLuminousConfig = {
   fallbackNeonDetect: true,
   stageScale: 1.0,
   stageOffsetY: 0.0,
+  preserveOriginalColors: true,
+  neutralLightBalance: 1.0,
+  xEmissiveFidelity: 1.0,
+  doubleSidedStage: true,
+};
+
+export const DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG: StageFloorReflectionConfig = {
+  enabled: true,
+  opacity: 0.36,
+  fresnelPower: 1.35,
+  heightFade: 1.65,
+  blurRadius: 0.65,
+  tintColor: '#ffffff',
+  brightness: 1.05,
+  saturation: 1.05,
+  floorOffsetY: 0.003,
+  autoMatchStageFloor: true,
+  reflectionRadius: 12.0,
+  edgeFeather: 0.24,
+  resolutionScale: 0.45,
+  halfRateMobile: true,
+  hideMirrorProxyQuads: true,
 };
 
 export const DEFAULT_STAGE_ADVANCED_CONFIG: StageAdvancedConfig = {
@@ -208,6 +232,7 @@ export const DEFAULT_STAGE_ADVANCED_CONFIG: StageAdvancedConfig = {
   kawaiiFloorFog: true,
   kawaiiProperties: { ...DEFAULT_STAGE_PROPERTIES },
   stageAutoLuminous: { ...DEFAULT_STAGE_AUTO_LUMINOUS_CONFIG },
+  floorReflection: { ...DEFAULT_STAGE_FLOOR_REFLECTION_CONFIG },
   floorEnabled: true,
   ceilingEnabled: false,
   wallEnabled: false,
@@ -266,3 +291,46 @@ export const DEFAULT_EXPERIMENTAL_SETTINGS: ExperimentalSettings = {
   motionBlurBodyPart: 'all',
   stageShaderApplier: false,
 };
+
+export const DEFAULT_FLOOR_GROUNDING_CONFIG: FloorGroundingConfig = {
+  enabled: true,
+  autoFloorY: true,
+  manualFloorY: 0.0,
+  footMargin: 0.006,
+  pelvisSitMargin: 0.055,
+  kneeMargin: 0.045,
+  handMargin: 0.025,
+  preventHandsClip: true,
+  preventHeadClip: true,
+  sinkTolerance: 0.008,
+  riseSmoothness: 14,
+  maxAutoLift: 0.85,
+};
+
+function clampFg(v: unknown, min: number, max: number, fb: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fb;
+}
+
+export function sanitizeFloorGroundingConfig(
+  raw?: Partial<FloorGroundingConfig> | null,
+  fallback: FloorGroundingConfig = DEFAULT_FLOOR_GROUNDING_CONFIG
+): FloorGroundingConfig {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : fallback.enabled,
+    autoFloorY: typeof raw.autoFloorY === 'boolean' ? raw.autoFloorY : fallback.autoFloorY,
+    manualFloorY: clampFg(raw.manualFloorY, -1.0, 1.5, fallback.manualFloorY),
+    footMargin: clampFg(raw.footMargin, -0.05, 0.15, fallback.footMargin),
+    pelvisSitMargin: clampFg(raw.pelvisSitMargin, 0.0, 0.25, fallback.pelvisSitMargin),
+    kneeMargin: clampFg(raw.kneeMargin, 0.0, 0.18, fallback.kneeMargin),
+    handMargin: clampFg(raw.handMargin, 0.0, 0.15, fallback.handMargin),
+    preventHandsClip:
+      typeof raw.preventHandsClip === 'boolean' ? raw.preventHandsClip : fallback.preventHandsClip,
+    preventHeadClip:
+      typeof raw.preventHeadClip === 'boolean' ? raw.preventHeadClip : fallback.preventHeadClip,
+    sinkTolerance: clampFg(raw.sinkTolerance, 0.0, 0.06, fallback.sinkTolerance),
+    riseSmoothness: clampFg(raw.riseSmoothness, 4, 40, fallback.riseSmoothness),
+    maxAutoLift: clampFg(raw.maxAutoLift, 0.15, 1.5, fallback.maxAutoLift),
+  };
+}
+
